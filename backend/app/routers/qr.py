@@ -3,9 +3,9 @@ import logging
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
+from app import storage
 from app.services.qr_service import generate_qr_png
 from app.services.site_url import SiteUrlError, build_scan_url
-from app.services.user_lookup import find_user
 
 logger = logging.getLogger(__name__)
 
@@ -13,7 +13,7 @@ router = APIRouter(tags=["QR Code"])
 
 @router.get('/api/qr/{token}', summary="Generate QR code", description="Generate a QR code PNG image for the given user token. The QR code encodes the public scan URL.")
 async def get_qr(token: str, request: Request):
-    if not find_user(token):
+    if (await storage.find(token)).status != "active":
         return Response(content='Unknown QR code', status_code=404)
     
     try:

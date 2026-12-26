@@ -4,14 +4,10 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, maximum-scale=1"
+      content="width=device-width, initial-scale=1"
     />
     <title>Emergency Photo - QR Emergency Alert</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
-    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="stylesheet" href="/css/styles.css" />
     <style>
       .photo-container {
@@ -52,7 +48,7 @@
 
     <main class="page">
       <section class="card">
-        <div class="warning-banner">
+        <div class="warning-banner hidden" id="oneTimeWarning">
           ⚠️ This link opens only once. Take a screenshot if you need the photo again<br>
           ⚠️ यह लिंक केवल एक बार खुलता है। फोटो दोबारा चाहिए तो स्क्रीनशॉट ले लें
         </div>
@@ -72,9 +68,9 @@
 
       <section class="good-samaritan">
         <strong>Important Notice:</strong><br>
-        This photo was taken during an emergency situation and is intended only for emergency response coordination. This page opens only once, but the photo itself is not deleted automatically.<br><br>
+        This photo was taken during an emergency situation and is intended only for emergency response coordination. Do not forward the link without need. The link stops working, but the photo is not deleted by itself.<br><br>
         <strong>महत्वपूर्ण सूचना:</strong><br>
-        यह फोटो आपातकालीन स्थिति में ली गई थी और केवल आपातकालीन प्रतिक्रिया समन्वय के लिए है। यह पेज केवल एक बार खुलता है, लेकिन फोटो अपने आप नहीं हटती।
+        यह फोटो आपातकालीन स्थिति में ली गई थी और केवल आपातकालीन प्रतिक्रिया समन्वय के लिए है। बिना जरूरत लिंक आगे न भेजें। लिंक बंद हो जाता है, लेकिन फोटो अपने आप नहीं हटती।
       </section>
     </main>
 
@@ -93,7 +89,10 @@
           const photoInfo = await response.json();
           
           // Set photo source
-          document.getElementById('emergencyPhoto').src = photoInfo.photoUrl;
+          const image = document.getElementById('emergencyPhoto');
+          image.onerror = showMissing;
+          image.src = photoInfo.photoUrl;
+          if (photoInfo.oneTime !== false) document.getElementById('oneTimeWarning').classList.remove('hidden');
           
           // Set photo details
           document.getElementById('photoTime').textContent = 
@@ -103,9 +102,13 @@
             `Patient: ${photoInfo.patientName}`;
         } catch (error) {
           console.error('Error loading photo:', error);
-          document.querySelector('.photo-container').innerHTML = 
-            '<div class="error">Photo not found or expired<br>फोटो नहीं मिली या समाप्त हो गई</div>';
+          showMissing();
         }
+      }
+
+      function showMissing() {
+        document.querySelector('.photo-container').innerHTML =
+          '<div class="error">Photo not found or expired<br>फोटो नहीं मिली या समाप्त हो गई</div>';
       }
       
       // Load photo on page load

@@ -13,6 +13,10 @@ Environment variables:
   ALLOW_UNSIGNED_TOKENS - Also accept QRs made before signing was enabled
   DATA_DIR        - Folder for database/ and uploads/ (default: project root)
   RATE_LIMIT_PER_MINUTE - Writes allowed per address, per action (0 turns it off)
+  DATABASE_URL    - PostgreSQL address. JSON files are used if it is empty
+  DATABASE_URL_UNPOOLED - Direct PostgreSQL address for schema changes (optional)
+  CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
+                  - Needed only to delete photos from Cloudinary. Never in the frontend
   NODE_ENV        - Environment mode (development/production)
   HOME            - Home directory (absent in some serverless envs)
 """
@@ -38,6 +42,11 @@ class Settings(BaseSettings):
     ALLOW_UNSIGNED_TOKENS: bool = False
     DATA_DIR: str | None = None
     RATE_LIMIT_PER_MINUTE: int = 20
+    DATABASE_URL: str | None = None
+    DATABASE_URL_UNPOOLED: str | None = None
+    CLOUDINARY_CLOUD_NAME: str | None = None
+    CLOUDINARY_API_KEY: str | None = None
+    CLOUDINARY_API_SECRET: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parent.parent / ".env",
@@ -57,6 +66,11 @@ class Settings(BaseSettings):
             self.VERCEL is not None
             or (self.NODE_ENV == "production" and self.HOME is None and not self.DATA_DIR)
         )
+
+    @property
+    def uses_postgres(self) -> bool:
+        """True if PostgreSQL holds the data, False for the JSON files."""
+        return bool((self.DATABASE_URL or "").strip())
 
     @property
     def is_public_site(self) -> bool:

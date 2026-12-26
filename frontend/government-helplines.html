@@ -4,14 +4,10 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, maximum-scale=1"
+      content="width=device-width, initial-scale=1"
     />
     <title>Government Helplines - QR Emergency Alert</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
-    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="stylesheet" href="/css/styles.css" />
     <script src="/js/config.js"></script>
   </head>
@@ -39,11 +35,21 @@
         </button>
 
         <p class="info-text" style="margin-top: 20px;">
-          🔒 The QR contains your name, blood group and these contacts. Anyone who scans it can read them,
+          🔒 Anyone who scans the QR can read your name, blood group and these contacts,
           including the phone numbers. Ask your contacts before adding them.<br />
-          🔒 QR में आपका नाम, ब्लड ग्रुप और ये संपर्क होते हैं। इसे स्कैन करने वाला कोई भी व्यक्ति इन्हें और
+          🔒 QR स्कैन करने वाला कोई भी व्यक्ति आपका नाम, ब्लड ग्रुप, ये संपर्क और
           फोन नंबर पढ़ सकता है। संपर्क जोड़ने से पहले उनसे पूछ लें।
         </p>
+
+        <label class="consent">
+          <input type="checkbox" id="consent" />
+          <span>
+            I am 18 or older. I have read the <a href="/privacy.html" target="_blank" rel="noopener">privacy notice</a>,
+            I agree to it, and my contacts agreed to be added.<br />
+            मेरी उम्र 18 वर्ष या अधिक है। मैंने <a href="/privacy.html" target="_blank" rel="noopener">गोपनीयता सूचना</a>
+            पढ़ ली है, मैं सहमत हूँ, और मेरे संपर्क जोड़े जाने के लिए सहमत हैं।
+          </span>
+        </label>
 
         <div style="margin-top: 20px;">
           <button id="backBtn" class="btn-secondary">

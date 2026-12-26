@@ -13,9 +13,9 @@ const storage = (values = {}) => ({
   clear() { Object.keys(values).forEach(key => delete values[key]); },
 });
 
-function privacyPage({ saved = [], reply = () => ({ ok: true, json: async () => ({ deleted: true }) }) } = {}) {
+function privacyPage({ saved = [], settings, reply = () => ({ ok: true, json: async () => ({ deleted: true }) }) } = {}) {
   const elements = {};
-  const page = { requests: [], localStorage: storage(saved.length ? { myQRCodes: JSON.stringify(saved) } : {}) };
+  const page = { requests: [], localStorage: storage({ ...(saved.length && { myQRCodes: JSON.stringify(saved) }), ...(settings && { privacySettings: settings }) }) };
   page.el = id => (elements[id] ??= {
     value: '', textContent: '', listeners: {}, classList: { add() {}, remove() {} },
     addEventListener(type, run) { this.listeners[type] = run; },
@@ -75,4 +75,18 @@ test('a QR from another browser can be deleted with its link and code', async ()
   await page.remove();
   assert.equal(page.requests.length, 0);
   assert.match(page.el('message').textContent, /both/);
+});
+
+test('photos that could not be deleted are reported, and the code is kept to try again', async () => {
+  const page = privacyPage({ saved: [MINE], reply: () => ({ ok: true, json: async () => ({ deleted: true, photosPending: 2 }) }) });
+  await page.remove();
+  assert.equal(page.el('success').textContent, '');
+  assert.match(page.el('message').textContent, /no longer works, but some photos could not be deleted yet/);
+  assert.deepEqual(JSON.parse(page.localStorage.values.myQRCodes), [MINE]);
+});
+
+test('damaged saved settings do not take the Delete button away', async () => {
+  const page = privacyPage({ saved: [MINE], settings: '{broken' });
+  await page.remove();
+  assert.match(page.el('success').textContent, /Deleted from the server: 1/);
 });

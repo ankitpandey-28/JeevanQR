@@ -399,3 +399,22 @@ button.primary:active {
   text-align: center;
   text-decoration: none;
 }
+
+/* Consent box: the whole text can be tapped */
+.consent {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-top: 16px;
+  cursor: pointer;
+}
+.consent input {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+}
+
+.btn-remove {
+  min-height: 44px;
+}

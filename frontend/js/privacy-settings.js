@@ -14,7 +14,6 @@
   const API_BASE = window.API_BASE || '';
 
   // State
-  let userData = {};
   let privacySettings = {
     hidePhoneNumbers: true,           // Always hide phone numbers
     requireLocationConsent: true,     // Ask for location sharing consent
@@ -53,11 +52,10 @@
    * Load user data and privacy settings
    */
   function loadUserData() {
-    userData = JSON.parse(sessionStorage.getItem('userData') || '{}');
-    const saved = localStorage.getItem('privacySettings');
-    
-    if (saved) {
-      privacySettings = { ...privacySettings, ...JSON.parse(saved) };
+    try {
+      privacySettings = { ...privacySettings, ...JSON.parse(localStorage.getItem('privacySettings')) };
+    } catch (e) {
+      // Damaged settings: the page, and above all Delete, must still work
     }
     
     // Update form with current settings
@@ -142,6 +140,7 @@
     if (!response.ok || result.deleted !== true) {
       throw new Error(result.error || `Deletion failed (error ${response.status}).`);
     }
+    return result.photosPending || 0;
   }
 
   /**
@@ -165,9 +164,10 @@
 
     deleteBtn.disabled = true;
     const failed = [];
+    const waiting = []; // Switched off, but some photos are still on Cloudinary
     for (const target of targets) {
       try {
-        await deleteOnServer(target);
+        if (await deleteOnServer(target) > 0) waiting.push(target);
       } catch (error) {
         failed.push({ target, message: error.message });
       }
@@ -177,15 +177,17 @@
     sessionStorage.clear();
     localStorage.removeItem('privacySettings');
     // Keep the codes that did not work, so that the owner can try again
-    const remaining = failed.map(({ target }) => target);
+    const remaining = [...failed.map(({ target }) => target), ...waiting];
     if (remaining.length) localStorage.setItem('myQRCodes', JSON.stringify(remaining));
     else localStorage.removeItem('myQRCodes');
 
     const deleted = targets.length - failed.length;
     if (failed.length) {
       showError(`Deleted ${deleted} of ${targets.length} QR codes from the server. ${failed[0].message}`);
+    } else if (waiting.length) {
+      showError('Your details are deleted and the QR no longer works, but some photos could not be deleted yet. Tap Delete again later, or contact the site owner. आपकी जानकारी हट गई और QR बंद हो गया, लेकिन कुछ फोटो अभी नहीं हटीं। बाद में फिर कोशिश करें।');
     } else if (deleted) {
-      showSuccess(`Deleted from the server: ${deleted} QR code(s). They no longer work. Photos on Cloudinary are not included. सर्वर से डेटा हट गया और QR बंद हो गया।`);
+      showSuccess(`Deleted from the server: ${deleted} QR code(s). They no longer work. Photos already shared with others, or not linked to the QR, may remain. सर्वर से डेटा हट गया और QR बंद हो गया।`);
     } else {
       showError('Only this browser was cleared. No QR code was deleted: enter its link and delete code below. केवल यह ब्राउज़र साफ हुआ है, कोई QR नहीं हटा।');
     }

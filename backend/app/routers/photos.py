@@ -4,13 +4,9 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 
+from app import storage
 from app.config import settings
-from app.database import (
-    get_photo_by_view_token,
-    get_user,
-    log_photo_upload,
-    mark_photo_as_viewed,
-)
+from app.database import get_user
 from app.utils.helpers import generate_token
 
 MAX_PHOTO_BYTES = 5 * 1024 * 1024
@@ -46,7 +42,7 @@ async def upload_photo(
         return JSONResponse(content={'error': 'Photo storage is not configured on this server'}, status_code=503)
 
     # Validate user exists (database only, not token-decode, matching original)
-    user = get_user(token)
+    user = (await storage.find(token)).user if settings.uses_postgres else get_user(token)
     if not user:
         return JSONResponse(content={'error': 'User not found'}, status_code=404)
     
@@ -78,7 +74,7 @@ async def upload_photo(
     view_token = generate_token()
     
     # Log photo upload
-    log_photo_upload(token, {
+    stored = await storage.add_server_photo(token, {
         'filename': filename,
         'originalName': (photo.filename or '')[:100],
         'size': len(contents),
@@ -87,6 +83,9 @@ async def upload_photo(
         'uploadedAt': datetime.now(timezone.utc).isoformat(),
         'viewToken': view_token
     })
+    if not stored:
+        (settings.UPLOADS_DIR / filename).unlink(missing_ok=True)
+        return JSONResponse(content={'error': 'The photo could not be linked to this QR code'}, status_code=409)
     
     photo_url = f'/uploads/{filename}'
     protocol = request.url.scheme
@@ -103,7 +102,7 @@ async def upload_photo(
 
 @router.get('/photo/{view_token}', summary="View photo", description="View an uploaded photo using its one-time view token. The link expires once the photo has been opened.")
 async def view_photo(view_token: str):
-    photo_info = get_photo_by_view_token(view_token)
+    photo_info = await storage.get_photo(view_token)
     if not photo_info:
         return Response(content='Photo not found or expired', status_code=404)
     
@@ -117,16 +116,25 @@ async def view_photo(view_token: str):
 
 @router.post('/api/photos/{view_token}/view', summary="Open photo once", description="Return the photo details and expire the one-time link.")
 async def open_photo(view_token: str):
-    photo_info = get_photo_by_view_token(view_token)
+    photo_info = await storage.open_photo(view_token)
     if not photo_info:
         return JSONResponse(content={'error': 'Photo not found or expired'}, status_code=404)
     if photo_info.get('viewed'):
         return JSONResponse(content={'error': 'Photo link expired - one-time access only'}, status_code=410)
 
-    mark_photo_as_viewed(view_token)
+    protected = photo_info.get('storage') == 'protected'
     return {
-        'photoUrl': f"/uploads/{photo_info['filename']}",
+        'photoUrl': f'/api/photos/{view_token}/image' if protected else f"/uploads/{photo_info['filename']}",
+        'oneTime': not protected,
         'patientName': photo_info.get('patientName', ''),
         'timestamp': photo_info.get('timestamp', ''),
         'uploadedAt': photo_info.get('uploadedAt', ''),
     }
+
+
+@router.get('/api/photos/{view_token}/image', summary="Protected photo", description="The photo itself, fetched from Cloudinary by this server. Works until the link ends or the QR is deleted.")
+async def photo_image(view_token: str):
+    contents = await storage.read_protected_photo(view_token)
+    if contents is None:
+        return JSONResponse(content={'error': 'Photo not found or expired'}, status_code=404)
+    return Response(content=contents, media_type='image/jpeg', headers={'Cache-Control': 'no-store'})

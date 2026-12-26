@@ -10,6 +10,11 @@
   // Use empty string for same-origin deployment (Vercel, etc.)
   window.API_BASE = '';
 
+  // Shown in the privacy notice (privacy.html): who runs this site, and the
+  // email address for privacy questions. Fill in both before real people use it.
+  window.SITE_OPERATOR = '';
+  window.PRIVACY_CONTACT = '';
+
   // Cloudinary configuration - your cloud name has been set below.
   // Create an unsigned upload preset in your Cloudinary dashboard (Settings → Upload)
   // and paste its name in `CLOUDINARY_UPLOAD_PRESET`.

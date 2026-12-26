@@ -11,6 +11,7 @@ const CLOUDINARY_SETUP_ERROR = 'Photo upload is not set up on this site: the Clo
 
 const UPLOAD_TIMEOUT_MS = 45000;
 const LOCATION_WAIT_MS = 12000;
+const TICKET_WAIT_MS = 6000;
 const MAX_PHOTO_SIDE = 1600;
 
 // Shown to the helper when the camera cannot be opened, by DOMException name
@@ -243,7 +244,7 @@ class EmergencyCameraService {
     const config = this.getCloudinaryConfig();
     const photo = this.photoData;
     const uploading = (config
-      ? this.uploadPhotoToCloudinary(config)
+      ? this.uploadProtected(token, config).then(result => result || this.uploadPhotoToCloudinary(config))
       : this.uploadPhotoToBackend(token, patientName)
     ).then(result => {
       if (this.photoData === photo) this.uploadResult = result;
@@ -271,6 +272,43 @@ class EmergencyCameraService {
     }
   }
 
+  /**
+   * Upload so that only this site can show the photo. The server allows each
+   * upload; its secret never comes here.
+   * @returns {Promise<Object|null>} null if this site or Cloudinary does not
+   *   offer it. The photo is then uploaded with a public link: in an accident
+   *   that is better than no photo, and the page says so.
+   */
+  async uploadProtected(token, { cloudName }) {
+    const ticket = await this.getUploadTicket(token);
+    if (!ticket || ticket.url !== `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`) return null;
+
+    const formData = new FormData();
+    Object.entries(ticket.fields).forEach(([name, value]) => formData.append(name, value));
+    formData.append('file', this.photoData, 'emergency.jpg');
+    const { response, result } = await this.postForm(ticket.url, formData);
+    if (!response.ok || result.public_id !== ticket.fields.public_id || result.type !== 'authenticated' || result.bytes === 0) {
+      console.warn('Protected upload was refused:', response.status);
+      return null;
+    }
+    const link = window.location.origin + ticket.viewPath;
+    return { success: true, photoUrl: link, secureUrl: link, linkDays: ticket.linkDays };
+  }
+
+  async getUploadTicket(token) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TICKET_WAIT_MS);
+    try {
+      const response = await fetch(`${window.API_BASE || ''}/api/users/${encodeURIComponent(token)}/photos/sign`, { method: 'POST', signal: controller.signal });
+      const ticket = await response.json();
+      return response.ok && ticket.protected === true ? ticket : null;
+    } catch (error) {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async uploadPhotoToCloudinary({ url, preset, cloudName }) {
     const formData = new FormData();
     formData.append('file', this.photoData, `emergency-${Date.now()}.jpg`);
@@ -287,7 +325,13 @@ class EmergencyCameraService {
     if (!isPhoto || !this.isCloudinaryImageUrl(result.secure_url, cloudName)) {
       throw new Error('Photo upload failed: Cloudinary did not return a valid photo link. Your photo is kept. फोटो अपलोड नहीं हुई; आपकी फोटो सुरक्षित है।');
     }
-    return { success: true, photoUrl: result.secure_url, secureUrl: result.secure_url };
+    return {
+      success: true,
+      photoUrl: result.secure_url,
+      secureUrl: result.secure_url,
+      // Lets the server delete the photo when the owner deletes the QR
+      record: result.signature && { publicId: result.public_id, version: result.version, signature: result.signature }
+    };
   }
 
   /**

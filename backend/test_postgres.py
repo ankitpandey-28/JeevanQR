@@ -1,0 +1,679 @@
+"""PostgreSQL tests. They need an empty database that is only for tests:
+
+    TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/jeevanqr_test python -m pytest -q test_postgres.py
+
+Without TEST_DATABASE_URL they are skipped. All tables in that database are
+deleted, so its name has to end in _test.
+"""
+
+import base64
+import hashlib
+import json
+import logging
+import os
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import manage
+import pytest
+from alembic import command
+from alembic.config import Config
+from app import database, storage
+from app.config import settings
+from app.db import engine as db_engine
+from app.db import json_import, repository
+from app.db.engine import StorageUnavailable, database_url
+from app.main import app
+from app.middleware import security
+from app.services import cloudinary_service
+from app.services.token_service import encode_user_token, token_fingerprint
+from fastapi.testclient import TestClient
+from sqlalchemy import make_url, text
+from sqlalchemy.exc import IntegrityError
+
+ADDRESS = os.environ.get("TEST_DATABASE_URL", "")
+if not ADDRESS:
+    pytest.skip("TEST_DATABASE_URL is not set", allow_module_level=True)
+if not (make_url(ADDRESS).database or "").endswith("_test"):
+    pytest.exit("TEST_DATABASE_URL must name a database that ends in _test", returncode=1)
+
+HERE = Path(__file__).parent
+TABLES = "profiles, emergency_contacts, helplines, qr_codes, emergency_photos, location_reports, audit_logs, rate_limits"
+UNREACHABLE = "postgresql://nobody@127.0.0.1:1/none_test"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
+PERSON = {
+    "fullName": "Ravi Kumar",
+    "bloodGroup": "B+",
+    "emergencyContacts": [{"name": "Sunita", "phone": "9876543210"}, {"name": "अमित", "phone": "+91 9123456789"}],
+    "governmentHelplines": [{"name": "Police", "number": "100"}],
+}
+client = TestClient(app, raise_server_exceptions=False)
+
+
+def alembic(action, revision):
+    getattr(command, action)(Config(HERE / "alembic.ini"), revision)
+
+
+def use(monkeypatch, address):
+    monkeypatch.setattr(settings, "DATABASE_URL", address)
+    db_engine.get_engine.cache_clear()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def tables():
+    settings.DATABASE_URL = ADDRESS
+    try:
+        alembic("downgrade", "base")
+        alembic("upgrade", "head")
+        yield
+    finally:  # Also if the database is not there: other tests must not use it
+        db_engine.get_engine().dispose()
+        db_engine.get_engine.cache_clear()
+        settings.DATABASE_URL = None
+
+
+@pytest.fixture(autouse=True)
+def clean(monkeypatch):
+    use(monkeypatch, ADDRESS)
+    monkeypatch.setattr(settings, "TOKEN_SECRET", None)
+    monkeypatch.setattr(database, "revoked", {})
+    sql(f"TRUNCATE {TABLES}")
+    yield
+    db_engine.get_engine().dispose()
+    db_engine.get_engine.cache_clear()
+
+
+@pytest.fixture
+def cloudinary(monkeypatch):
+    """A stand-in for Cloudinary's deletion. Records what was asked for."""
+    for name in ("CLOUD_NAME", "API_KEY", "API_SECRET"):
+        monkeypatch.setattr(settings, f"CLOUDINARY_{name}", f"test-{name}")
+    state = type("State", (), {"asked": [], "protected": [], "works": True})()
+    monkeypatch.setattr(cloudinary_service, "delete_photo", lambda public_id, protected=False: state.asked.append(public_id) or state.protected.append(protected) or state.works)
+    return state
+
+
+def sql(query, **values):
+    with db_engine.get_engine().begin() as connection:
+        result = connection.execute(text(query), values)
+        return list(result) if result.returns_rows else None
+
+
+def count(table):
+    return sql(f"SELECT count(*) FROM {table}")[0][0]
+
+
+def register(**changes):
+    return client.post("/api/register", json={**PERSON, **changes}).json()
+
+
+def scan(token):
+    return client.get(f"/api/users/{token}/public")
+
+
+def remove(user, key=None):
+    return client.delete(f"/api/users/{user['token']}", headers={"X-Manage-Key": key or user["manageKey"]})
+
+
+def slowly(monkeypatch, name):
+    """Leave time between reading and writing, so that requests really overlap."""
+    original = getattr(repository, name)
+    monkeypatch.setattr(repository, name, lambda *args: time.sleep(0.15) or original(*args))
+
+
+def old_qr(**changes):
+    """A QR as printed before PostgreSQL: it holds the details itself."""
+    return encode_user_token({**PERSON, "emergencyContacts": [{"name": "Sunita", "phone": "9876543210"}], **changes})
+
+
+def photo_record(public_id="jeevanqr/abc", version=1798317525):
+    signature = hashlib.sha1(f"public_id={public_id}&version={version}test-API_SECRET".encode()).hexdigest()
+    return {"publicId": public_id, "version": version, "signature": signature}
+
+
+class TestCreateAndScan:
+    def test_details_are_stored_and_shown(self):
+        user = register()
+        assert set(user) == {"token", "publicUrl", "qrImageUrl", "manageKey"}
+        details = scan(user["token"]).json()
+        assert details["fullName"] == "Ravi Kumar" and details["bloodGroup"] == "B+"
+        assert [c["name"] for c in details["emergencyContacts"]] == ["Sunita", "अमित"]
+        assert base64.b64decode(details["emergencyContacts"][1]["phoneEncoded"]) == b"919123456789"
+        assert details["governmentHelplines"] == PERSON["governmentHelplines"]
+        assert (count("profiles"), count("emergency_contacts"), count("helplines"), count("qr_codes")) == (1, 2, 1, 1)
+        assert client.get("/api/stats").json()["totalUsers"] == 1
+
+    def test_qr_holds_no_personal_data(self):
+        token = register()["token"]
+        assert storage._OPAQUE_TOKEN.fullmatch(token)
+        assert token != register()["token"]
+        assert client.get(f"/api/qr/{token}").content.startswith(b"\x89PNG")
+
+    def test_database_holds_neither_the_qr_code_nor_the_delete_code(self):
+        user = register()
+        everything = str([sql(f"SELECT * FROM {table}") for table in TABLES.split(", ")])
+        assert user["token"] not in everything and user["manageKey"] not in everything
+
+    def test_twenty_contacts_fit(self):
+        contacts = [{"name": "अ" * 80, "phone": f"98765432{i:02}"} for i in range(20)]
+        user = register(emergencyContacts=contacts)
+        assert len(scan(user["token"]).json()["emergencyContacts"]) == 20
+
+    @pytest.mark.parametrize("token", ["v2.short", "v2." + "A" * 22, "v2." + "A" * 23, "v2.", "nonsense", "v2.%00"])
+    def test_unknown_codes(self, token):
+        assert scan(token).status_code == 404
+        assert client.get(f"/api/qr/{token}").status_code == 404
+        assert client.post(f"/api/users/{token}/location", json={}).status_code == 404
+
+    def test_the_same_registration_twice_makes_two_independent_qrs(self):
+        first, second = register(), register()
+        remove(first)
+        assert (scan(first["token"]).status_code, scan(second["token"]).status_code) == (410, 200)
+
+    def test_invalid_details_are_not_stored(self):
+        for changes in ({"bloodGroup": "Z"}, {"emergencyContacts": [{"name": "A", "phone": "+14155550123"}]}):
+            assert client.post("/api/register", json={**PERSON, **changes}).status_code == 400
+        assert count("profiles") == 0
+
+
+class TestDeletion:
+    def test_everything_of_one_person_is_gone(self):
+        mine, other = register(), register(fullName="Other")
+        for user in (mine, other):
+            assert client.post(f"/api/users/{user['token']}/location", json={"latitude": 28.6, "longitude": 77.2}).json() == {"ok": True}
+        assert remove(mine).json() == {"deleted": True, "photos": 0, "locations": 1, "photosPending": 0}
+        gone = scan(mine["token"])
+        assert gone.status_code == 410 and "Ravi" not in gone.text
+        assert client.get(f"/api/qr/{mine['token']}").status_code == 404
+        assert client.post(f"/api/users/{mine['token']}/location", json={}).status_code == 404
+        assert scan(other["token"]).json()["fullName"] == "Other"
+        assert [count(t) for t in ("profiles", "emergency_contacts", "helplines", "location_reports")] == [1, 2, 1, 1]
+        assert [row[0] for row in sql("SELECT action FROM audit_logs ORDER BY id")] == ["created", "created", "deleted"]
+
+    def test_wrong_code_or_unknown_qr(self):
+        mine, other = register(), register()
+        for key in ("", "wrong", other["manageKey"]):
+            assert client.delete(f"/api/users/{mine['token']}", headers={"X-Manage-Key": key}).status_code == 403
+        assert remove({"token": "v2." + "A" * 22}, "x").status_code == 403
+        assert scan(mine["token"]).status_code == 200
+
+    def test_a_repeated_request_is_answered_as_done(self):
+        user = register()
+        assert remove(user).status_code == 200
+        assert remove(user).json()["deleted"] is True
+        assert remove(user, "wrong").status_code == 403
+        assert sql("SELECT count(*) FROM audit_logs WHERE action = 'deleted'")[0][0] == 1
+
+    def test_many_deletions_at_the_same_moment(self, monkeypatch):
+        slowly(monkeypatch, "switch_off")
+        user = register()
+        client.post(f"/api/users/{user['token']}/location", json={"latitude": 1, "longitude": 1})
+        with ThreadPoolExecutor(8) as pool:
+            answers = list(pool.map(lambda _: remove(user), range(8)))
+        assert [a.status_code for a in answers] == [200] * 8
+        assert sum(a.json()["locations"] for a in answers) == 1  # deleted exactly once
+        assert sql("SELECT count(*) FROM audit_logs WHERE action = 'deleted'")[0][0] == 1
+
+    def test_locations_sent_during_a_deletion_do_not_stay(self):
+        user = register()
+        path = f"/api/users/{user['token']}/location"
+        with ThreadPoolExecutor(8) as pool:
+            jobs = [pool.submit(client.post, path, json={"latitude": 1, "longitude": 1}) for _ in range(12)]
+            deletion = pool.submit(remove, user)
+            jobs += [pool.submit(client.post, path, json={"latitude": 1, "longitude": 1}) for _ in range(12)]
+        assert deletion.result().status_code == 200
+        assert {job.result().status_code for job in jobs} <= {200, 404}
+        assert count("location_reports") == 0
+
+    def test_a_failure_in_the_middle_undoes_everything(self, monkeypatch):
+        user = register()
+        monkeypatch.setattr(repository, "_audit", lambda connection, *_: connection.execute(text("SELECT 1/0")))
+        assert remove(user).status_code == 503
+        assert scan(user["token"]).status_code == 200
+        assert count("emergency_contacts") == 2
+        monkeypatch.undo()
+
+    def test_a_failed_registration_leaves_nothing_behind(self, monkeypatch):
+        monkeypatch.setattr(repository, "_audit", lambda connection, *_: connection.execute(text("SELECT 1/0")))
+        assert client.post("/api/register", json=PERSON).status_code == 503
+        assert count("profiles") == count("emergency_contacts") == count("qr_codes") == 0
+
+    def test_a_profile_cannot_be_deleted_while_its_qr_is_on(self):
+        register()
+        with pytest.raises(IntegrityError):
+            sql("DELETE FROM profiles")
+
+    def test_works_on_vercel(self, monkeypatch):
+        monkeypatch.setattr(settings, "VERCEL", "1")
+        user = register()
+        assert user["manageKey"]
+        assert remove(user).status_code == 200
+        assert scan(user["token"]).status_code == 410
+
+
+class TestPhotos:
+    def test_photo_is_deleted_with_the_qr(self, cloudinary):
+        user = register()
+        path = f"/api/users/{user['token']}/photos"
+        assert client.post(path, json=photo_record()).json() == {"recorded": True}
+        assert client.post(path, json=photo_record()).json() == {"recorded": True}  # sent twice, stored once
+        assert remove(user).json() == {"deleted": True, "photos": 1, "locations": 0, "photosPending": 0}
+        assert cloudinary.asked == ["jeevanqr/abc"]
+        assert count("emergency_photos") == 0
+
+    def test_a_photo_that_stays_is_reported_and_tried_again(self, cloudinary):
+        user = register()
+        client.post(f"/api/users/{user['token']}/photos", json=photo_record())
+        cloudinary.works = False
+        assert remove(user).json()["photosPending"] == 1
+        assert scan(user["token"]).status_code == 410  # the QR is off in any case
+        assert remove(user).json()["photosPending"] == 1
+        cloudinary.works = True
+        assert remove(user).json()["photosPending"] == 0
+        assert count("emergency_photos") == 0
+
+    def test_nobody_can_claim_a_photo_without_cloudinarys_signature(self, cloudinary):
+        user = register()
+        for change in ({"signature": "0" * 40}, {"publicId": "someone/else"}, {"version": 1}):
+            assert client.post(f"/api/users/{user['token']}/photos", json={**photo_record(), **change}).status_code == 400
+        assert count("emergency_photos") == 0
+
+    def test_a_photo_belongs_to_the_first_qr_only(self, cloudinary):
+        owner, thief = register(), register()
+        for user in (owner, thief):
+            client.post(f"/api/users/{user['token']}/photos", json=photo_record())
+        assert remove(thief).json()["photos"] == 0
+        assert cloudinary.asked == []
+
+    def test_a_photo_sent_after_the_deletion_is_deleted_too(self, cloudinary):
+        user = register()
+        remove(user)
+        client.post(f"/api/users/{user['token']}/photos", json=photo_record())
+        assert remove(user).json()["photosPending"] == 0
+        assert cloudinary.asked == ["jeevanqr/abc"]
+
+    def test_without_the_api_secret_nothing_is_claimed(self):
+        user = register()
+        assert client.post(f"/api/users/{user['token']}/photos", json=photo_record()).json() == {"recorded": False}
+
+    def test_photo_on_this_server_opens_once_and_is_deleted(self, monkeypatch):
+        slowly(monkeypatch, "_photo_info")
+        user = register()
+        for _ in range(2):
+            sent = client.post("/api/upload-photo", files={"photo": ("a.png", PNG, "image/png")}, data={"token": user["token"]}).json()
+        file = settings.UPLOADS_DIR / Path(sent["photoUrl"]).name
+        path = f"/api/photos/{sent['viewToken']}/view"
+        with ThreadPoolExecutor(6) as pool:
+            answers = list(pool.map(lambda _: client.post(path), range(6)))
+        assert sorted(a.status_code for a in answers) == [200] + [410] * 5
+        assert next(a for a in answers if a.status_code == 200).json()["patientName"] == "Ravi Kumar"
+        assert client.get(f"/photo/{sent['viewToken']}").status_code == 410
+        assert file.exists()
+        assert remove(user).json() == {"deleted": True, "photos": 2, "locations": 0, "photosPending": 0}
+        assert not file.exists()
+        assert client.get(f"/photo/{sent['viewToken']}").status_code == 404
+
+
+class TestOldQRCodes:
+    def test_unsigned_ones_keep_opening(self):
+        assert scan(old_qr()).json()["fullName"] == "Ravi Kumar"
+
+    def test_signed_ones_are_checked(self, monkeypatch):
+        unsigned = old_qr(fullName="Unsigned")
+        monkeypatch.setattr(settings, "TOKEN_SECRET", "secret")
+        monkeypatch.setattr(settings, "ALLOW_UNSIGNED_TOKENS", False)
+        signed = old_qr()
+        assert scan(signed).status_code == 200
+        assert scan(signed[:-2] + ("AA" if signed[-2:] != "AA" else "BB")).status_code == 404
+        assert scan(unsigned).status_code == 404
+        monkeypatch.setattr(settings, "ALLOW_UNSIGNED_TOKENS", True)
+        assert scan(unsigned).status_code == 200
+
+    def test_new_qrs_do_not_depend_on_the_signing_secret(self, monkeypatch):
+        """Changing or losing TOKEN_SECRET must not break them."""
+        monkeypatch.setattr(settings, "TOKEN_SECRET", "one")
+        user = register()
+        monkeypatch.setattr(settings, "TOKEN_SECRET", "two")
+        assert scan(user["token"]).status_code == 200
+
+    def test_operator_can_switch_one_off(self, capsys):
+        token = old_qr()
+        assert manage.revoke(f"https://jeevanqr.vercel.app/scan/{token}") == 0
+        assert scan(token).status_code == 410
+        assert scan(token + "=").status_code == 410  # the same QR written differently
+        assert scan(old_qr(fullName="Someone Else")).status_code == 200
+        assert manage.revoke(f"https://jeevanqr.vercel.app/scan/{token}") == 0
+        assert manage.revoke("https://example.com/") == 1
+
+    def test_operator_can_switch_off_a_new_one(self):
+        user = register()
+        assert manage.revoke(user["publicUrl"]) == 0
+        assert scan(user["token"]).status_code == 410
+        assert count("profiles") == 0
+        assert manage.revoke("/scan/v2." + "A" * 22) == 1
+
+    def test_one_deleted_in_the_json_files_stays_off(self, monkeypatch):
+        token = old_qr()
+        monkeypatch.setattr(database, "revoked", {token_fingerprint(token): "time"})
+        assert scan(token).status_code == 410
+
+
+class TestOutage:
+    def test_scanning_during_an_outage(self, monkeypatch):
+        user, old = register(), old_qr()
+        use(monkeypatch, UNREACHABLE)
+        answer = scan(user["token"])
+        assert answer.status_code == 503
+        assert "112" in answer.json()["error"] and answer.headers["retry-after"]
+        assert client.get(f"/scan/{user['token']}").status_code == 200  # the page with the 112 button
+        assert scan(old).json()["fullName"] == "Ravi Kumar"  # holds the details itself
+        use(monkeypatch, ADDRESS)
+        assert scan(user["token"]).status_code == 200
+
+    def test_nothing_is_reported_as_done(self, monkeypatch):
+        user = register()
+        use(monkeypatch, UNREACHABLE)
+        assert remove(user).status_code == 503
+        assert client.post("/api/register", json=PERSON).status_code == 503
+        assert client.get("/api/stats").status_code == 503
+
+    def test_a_database_that_never_answers(self, monkeypatch):
+        import threading
+        release = threading.Event()
+        monkeypatch.setattr(storage, "_READ_SECONDS", 0.2)
+        monkeypatch.setattr(repository, "find_qr", lambda _: release.wait(20))
+        assert scan("v2." + "A" * 22).status_code == 503
+        release.set()
+
+    def test_missing_tables_are_an_outage_not_a_crash(self):
+        alembic("downgrade", "base")
+        try:
+            assert scan("v2." + "A" * 22).status_code == 503
+            assert scan(old_qr()).status_code == 200
+            assert manage.check() == 1
+        finally:
+            alembic("upgrade", "head")
+
+    def test_dropped_connections_are_replaced(self):
+        user = register()
+        admin = db_engine.make_engine(ADDRESS)
+        with admin.begin() as connection:
+            connection.execute(text("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"))
+        admin.dispose()
+        assert scan(user["token"]).status_code == 200
+
+    def test_no_personal_data_in_the_log(self, monkeypatch, caplog):
+        with caplog.at_level(logging.DEBUG):
+            user = register()
+            sql("ALTER TABLE profiles ADD CONSTRAINT temporary CHECK (full_name <> 'Secret Name')")
+            try:
+                assert client.post("/api/register", json={**PERSON, "fullName": "Secret Name"}).status_code == 503
+            finally:
+                sql("ALTER TABLE profiles DROP CONSTRAINT temporary")
+            use(monkeypatch, "postgresql://someone:hunter2@127.0.0.1:1/none_test")
+            scan(user["token"])
+        messages = " ".join(record.getMessage() for record in caplog.records if not record.name.startswith("httpx"))
+        assert "PostgreSQL error" in messages
+        for private in ("Secret Name", "Ravi", "9876543210", "hunter2", user["manageKey"]):
+            assert private not in messages
+
+
+OTHER_SERVER = """
+import json, sys
+from app.main import app
+from fastapi.testclient import TestClient
+client = TestClient(app)
+job, token, key = sys.argv[1:]
+if job == "scan":
+    print(client.get(f"/api/users/{token}/public").status_code)
+else:
+    print(client.delete(f"/api/users/{token}", headers={"X-Manage-Key": key}).status_code)
+"""
+
+
+def on_another_server(job, user):
+    """A new process with its own memory and an empty disk, like a new Vercel instance."""
+    environment = {**os.environ, "DATABASE_URL": ADDRESS, "VERCEL": "1", "SITE_URL": "https://jeevan.example.com"}
+    result = subprocess.run([sys.executable, "-c", OTHER_SERVER, job, user["token"], user["manageKey"]],
+                            cwd=HERE, env=environment, capture_output=True, text=True, timeout=60, check=True)
+    return int(result.stdout.strip().splitlines()[-1])
+
+
+def test_servers_share_the_data_and_restarts_keep_it():
+    user = register()
+    assert on_another_server("scan", user) == 200
+    assert on_another_server("delete", user) == 200
+    assert scan(user["token"]).status_code == 410
+    assert on_another_server("scan", user) == 410
+
+
+class TestRateLimit:
+    def test_servers_count_together(self, monkeypatch):
+        monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 3)
+        monkeypatch.setattr(security.time, "time", lambda: 1_800_000_000.0)  # stay inside one minute
+        codes = []
+        for _ in range(5):
+            monkeypatch.setattr(security, "_recent", {})  # as if each request reached a new server
+            codes.append(client.post("/api/register", json=PERSON).status_code)
+        assert codes == [200, 200, 200, 429, 429]
+        token = register()  # refused
+        assert "token" not in token
+        assert "testclient" not in str(sql("SELECT key FROM rate_limits"))
+
+    def test_old_counts_are_removed(self):
+        sql("INSERT INTO rate_limits VALUES ('old', 5, now() - interval '1 minute')")
+        assert repository.count_write("new", 60) == 1
+        assert [row[0] for row in sql("SELECT key FROM rate_limits")] == ["new"]
+
+
+class TestAddress:
+    @pytest.mark.parametrize("scheme", ["postgres", "postgresql", "postgresql+psycopg"])
+    def test_neon_address(self, scheme):
+        url = database_url(f"{scheme}://me:pw@ep-x-pooler.ap-southeast-1.aws.neon.tech/db?sslmode=require&channel_binding=require")
+        assert url.drivername == "postgresql+psycopg"
+        assert dict(url.query) == {"sslmode": "require", "channel_binding": "require"}
+
+    @pytest.mark.parametrize("mode,used", [("", "require"), ("?sslmode=disable", "require"), ("?sslmode=prefer", "require"), ("?sslmode=verify-full", "verify-full")])
+    def test_ssl_cannot_be_turned_off(self, mode, used):
+        assert database_url(f"postgresql://me:pw@db.example.com/db{mode}").query["sslmode"] == used
+
+    @pytest.mark.parametrize("address", ["mysql://me:hunter2@host/db", "hunter2", "postgresql://me:hunter2@host:port/db"])
+    def test_a_wrong_address_does_not_show_the_password(self, address):
+        with pytest.raises(StorageUnavailable) as error:
+            database_url(address)
+        assert "hunter2" not in str(error.value)
+
+
+class TestMigrations:
+    def test_down_and_up_again(self):
+        register()
+        alembic("downgrade", "base")
+        assert sql("SELECT to_regclass('profiles'), to_regclass('qr_codes')")[0] == (None, None)
+        alembic("upgrade", "head")
+        assert manage.check() == 0
+        assert scan(register()["token"]).status_code == 200
+
+    def test_tables_match_the_models(self):
+        command.check(Config(HERE / "alembic.ini"))
+
+
+QR = {}  # the codes used in the files below
+
+
+@pytest.fixture
+def folder(tmp_path):
+    """JSON files as the old version writes them, for invented people."""
+    good, deleted = old_qr(), old_qr(fullName="Deleted Person")
+    raw = {**PERSON, "createdAt": "2026-01-02T03:04:05+00:00"}
+    files = {
+        "users.json": {
+            good: {**raw, "manageKeyHash": hashlib.sha256(b"old-code").hexdigest()},
+            "a" * 32: {**raw, "fullName": "Oldest Kind"},
+            deleted: raw,
+            old_qr(fullName="Foreign"): {**raw, "emergencyContacts": [{"name": "Secret", "phone": "+14155550123"}]},
+            old_qr(fullName="Damaged"): "text",
+        },
+        "revoked.json": {token_fingerprint(deleted): "2026-02-02T00:00:00+00:00"},
+        "accident_logs.json": [
+            {"id": 1, "token": good, "latitude": 28.6, "longitude": 77.2, "reportedAt": "2026-03-03T00:00:00+00:00"},
+            {"id": 2, "token": good, "latitude": 999, "longitude": 77.2, "reportedAt": "2026-03-03T00:00:00+00:00"},
+            {"id": 3, "token": "unknown", "latitude": 1, "longitude": 1},
+        ],
+        "photos.json": {"view1": {"filename": "a.jpg", "token": good, "viewed": True, "viewedAt": "2026-03-03T00:00:00Z"}},
+    }
+    for name, content in files.items():
+        (tmp_path / name).write_text(json.dumps(content), encoding="utf-8")
+    QR.update(good=good, deleted=deleted)
+    return tmp_path
+
+
+def results(report):
+    return {name: (c["imported"], c["skipped"], c["failed"]) for name, c in report.counts.items()}
+
+
+class TestImport:
+    EXPECTED = {"revoked.json": (1, 0, 0), "users.json": (2, 1, 2), "accident_logs.json": (1, 1, 1), "photos.json": (1, 0, 0)}
+
+    def test_dry_run_saves_nothing(self, folder):
+        assert results(json_import.import_json(folder, apply=False)) == self.EXPECTED
+        assert [count(t) for t in ("profiles", "qr_codes", "audit_logs")] == [0, 0, 0]
+
+    def test_import_twice(self, folder):
+        before = {p.name: p.read_bytes() for p in folder.glob("*.json")}
+        assert results(json_import.import_json(folder, apply=True)) == self.EXPECTED
+        assert scan(QR["good"]).json()["fullName"] == "Ravi Kumar"
+        assert scan("a" * 32).json()["fullName"] == "Oldest Kind"
+        assert scan(QR["deleted"]).status_code == 410
+        assert sql("SELECT count(*) FROM profiles WHERE created_at = '2026-01-02T03:04:05Z'")[0][0] == 2
+        again = json_import.import_json(folder, apply=True)
+        assert all(counts["imported"] == 0 for counts in again.counts.values())
+        assert [count(t) for t in ("profiles", "location_reports", "emergency_photos")] == [2, 1, 1]
+        assert {p.name: p.read_bytes() for p in folder.glob("*.json")} == before
+
+    def test_old_delete_code_still_works(self, folder):
+        json_import.import_json(folder, apply=True)
+        assert remove({"token": QR["good"]}, "old-code").json()["locations"] == 1
+        assert scan(QR["good"]).status_code == 410
+        json_import.import_json(folder, apply=True)  # must not bring it back
+        assert scan(QR["good"]).status_code == 410
+
+    def test_deleted_in_json_after_an_earlier_import(self, folder):
+        json_import.import_json(folder, apply=True)
+        (folder / "revoked.json").write_text(json.dumps({token_fingerprint(QR["good"]): "2026-04-04T00:00:00+00:00"}))
+        json_import.import_json(folder, apply=True)
+        assert scan(QR["good"]).status_code == 410
+
+    def test_an_imported_unsigned_qr_is_trusted_without_accepting_forged_ones(self, folder, monkeypatch):
+        json_import.import_json(folder, apply=True)
+        monkeypatch.setattr(settings, "TOKEN_SECRET", "secret")
+        monkeypatch.setattr(settings, "ALLOW_UNSIGNED_TOKENS", False)
+        forged = base64.urlsafe_b64encode(json.dumps({"n": "Forged", "b": "B+", "e": [], "g": [], "t": 1}).encode()).decode()
+        assert (scan(QR["good"]).status_code, scan(forged).status_code) == (200, 404)
+
+    def test_command_backs_up_and_shows_no_personal_data(self, folder, tmp_path_factory, monkeypatch, capsys):
+        backups = tmp_path_factory.mktemp("backups")
+        monkeypatch.setattr(sys, "argv", ["manage.py", "import-json", "--apply", "--folder", str(folder), "--backups", str(backups)])
+        assert manage.main() == 1  # some records failed
+        copy, = backups.iterdir()
+        assert {p.name: p.read_bytes() for p in copy.iterdir()} == {p.name: p.read_bytes() for p in folder.glob("*.json")}
+        shown = capsys.readouterr().out
+        assert "users.json           imported 2, skipped 1, failed 2" in shown
+        for private in ("Ravi", "Foreign", "Secret", "4155550123", QR["good"]):
+            assert private not in shown
+
+    def test_a_damaged_file_stops_everything(self, folder):
+        (folder / "photos.json").write_text("{", encoding="utf-8")
+        with pytest.raises(ValueError, match="photos.json"):
+            json_import.import_json(folder, apply=True)
+        assert count("profiles") == 0
+
+
+class TestProtectedPhotos:
+    JPEG = b"\xff\xd8\xff" + b"\x00" * 50
+
+    def sign(self, token):
+        return client.post(f"/api/users/{token}/photos/sign").json()
+
+    def test_shown_only_through_this_site(self, cloudinary, monkeypatch):
+        user = register()
+        ticket = self.sign(user["token"])
+        fields = ticket["fields"]
+        assert ticket["protected"] and fields["type"] == "authenticated" and fields["allowed_formats"] == "jpg"
+        assert "test-API_SECRET" not in json.dumps(ticket)
+        monkeypatch.setattr(cloudinary_service, "fetch_protected", lambda public_id: self.JPEG if public_id == fields["public_id"] else None)
+        code = ticket["viewPath"].rsplit("/", 1)[1]
+        for _ in range(2):  # several helpers and relatives may open it
+            info = client.post(f"/api/photos/{code}/view").json()
+            assert info["photoUrl"] == f"/api/photos/{code}/image" and info["oneTime"] is False
+            assert "cloudinary" not in json.dumps(info) and fields["public_id"] not in json.dumps(info)
+            picture = client.get(info["photoUrl"])
+            assert picture.content == self.JPEG and picture.headers["cache-control"] == "no-store"
+        assert client.get("/api/photos/wrong/image").status_code == 404
+
+    def test_the_link_ends(self, cloudinary, monkeypatch):
+        monkeypatch.setattr(cloudinary_service, "fetch_protected", lambda _: self.JPEG)
+        user = register()
+        code = self.sign(user["token"])["viewPath"].rsplit("/", 1)[1]
+        assert client.get(f"/api/photos/{code}/image").status_code == 200
+        sql("UPDATE emergency_photos SET created_at = now() - interval '8 days'")
+        assert client.get(f"/api/photos/{code}/image").status_code == 404
+        assert client.post(f"/api/photos/{code}/view").status_code == 404
+
+    def test_deleting_the_qr_deletes_the_photo_and_the_link(self, cloudinary, monkeypatch):
+        monkeypatch.setattr(cloudinary_service, "fetch_protected", lambda _: self.JPEG)
+        user = register()
+        ticket = self.sign(user["token"])
+        code = ticket["viewPath"].rsplit("/", 1)[1]
+        cloudinary.works = False
+        assert remove(user).json()["photosPending"] == 1
+        assert client.get(f"/api/photos/{code}/image").status_code == 404  # at once, even if Cloudinary is down
+        cloudinary.works = True
+        assert remove(user).json()["photosPending"] == 0
+        assert set(cloudinary.asked) == {ticket["fields"]["public_id"]} and all(cloudinary.protected)
+        assert client.post(f"/api/users/{user['token']}/photos/sign").status_code == 404
+
+    def test_not_offered_without_the_secret_or_for_unknown_qrs(self, cloudinary, monkeypatch):
+        assert client.post("/api/users/v2." + "A" * 22 + "/photos/sign").status_code == 404
+        user = register()
+        monkeypatch.setattr(settings, "CLOUDINARY_API_SECRET", None)
+        assert self.sign(user["token"]) == {"protected": False}
+        assert count("emergency_photos") == 0
+
+    def test_no_more_than_the_limit(self, cloudinary, monkeypatch):
+        monkeypatch.setattr(repository, "MAX_PHOTOS_PER_QR", 2)
+        user = register()
+        assert [self.sign(user["token"])["protected"] for _ in range(3)] == [True, True, False]
+
+    def test_signatures_match_cloudinarys_own_library(self, cloudinary, monkeypatch):
+        """The expected values were made with the official cloudinary package, version 1.49.0."""
+        for name, value in (("CLOUD_NAME", "demo"), ("API_KEY", "k"), ("API_SECRET", "s3cret")):
+            monkeypatch.setattr(settings, f"CLOUDINARY_{name}", value)
+        monkeypatch.setattr(cloudinary_service.time, "time", lambda: 1800000000)
+        assert cloudinary_service.sign_upload("jeevanqr/abc")["fields"]["signature"] == "6f4309942f4f1a149097cb1dd9195d2fe6801cbf"
+        assert cloudinary_service.protected_url("jeevanqr/abc") == (
+            "https://res.cloudinary.com/demo/image/authenticated/s--vY1HJjHU--/c_limit,q_auto,w_1600/v1/jeevanqr/abc.jpg")
+
+
+def test_health_check(monkeypatch):
+    assert client.get("/api/health").json() == {"status": "ok", "storage": "postgresql"}
+    use(monkeypatch, UNREACHABLE)
+    assert client.get("/api/health").status_code == 503
+
+
+def test_the_accepted_notice_is_kept():
+    register(noticeVersion="2026-12-27")
+    register()
+    assert sorted(sql("SELECT notice_version FROM profiles"), key=str) == [("2026-12-27",), (None,)]
+
+
+def test_old_locations_are_deleted_only_when_asked():
+    user = register()
+    for _ in range(2):
+        client.post(f"/api/users/{user['token']}/location", json={"latitude": 28.6, "longitude": 77.2})
+    assert count("location_reports") == 2
+    sql("UPDATE location_reports SET created_at = now() - interval '91 days' WHERE id = (SELECT id FROM location_reports LIMIT 1)")
+    assert manage.forget_locations(90, apply=False) == 0 and count("location_reports") == 2
+    assert manage.forget_locations(90, apply=True) == 0 and count("location_reports") == 1

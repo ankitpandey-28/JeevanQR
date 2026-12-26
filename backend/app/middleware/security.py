@@ -1,11 +1,14 @@
 """Security headers, request size limits and rate limiting."""
 
+import hashlib
 import time
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from app import storage
 from app.config import settings
+from app.db.engine import StorageUnavailable
 
 # Pages served by Vercel directly get the same headers from vercel.json.
 SECURITY_HEADERS = {
@@ -19,6 +22,7 @@ SECURITY_HEADERS = {
     # The address of a scan page contains the person's details
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
+    "Strict-Transport-Security": "max-age=31536000",
     "X-Frame-Options": "DENY",
     "X-Robots-Tag": "noindex",
 }
@@ -41,8 +45,8 @@ def _client_address(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
-def _is_over_limit(request: Request) -> bool:
-    """Count one write. Kept in memory, so each server process counts alone."""
+async def _is_over_limit(request: Request) -> bool:
+    """Count one write: in this process, and with PostgreSQL in all of them together."""
     limit = settings.RATE_LIMIT_PER_MINUTE
     if limit <= 0:
         return False
@@ -58,10 +62,17 @@ def _is_over_limit(request: Request) -> bool:
     if len(times) >= limit:
         return True
     _recent[key] = [*times, now]
-    return False
+    if not settings.uses_postgres:
+        return False
+    minute = int(time.time() // _WINDOW_SECONDS)
+    try:
+        hits = await storage.count_write(hashlib.sha256(f"{minute}|{key}".encode()).hexdigest(), 2 * _WINDOW_SECONDS)
+    except StorageUnavailable:
+        return False  # The count above still applies
+    return hits > limit
 
 
-def _refuse(request: Request) -> JSONResponse | None:
+async def _refuse(request: Request) -> JSONResponse | None:
     path = request.url.path
     # Reading is never limited: in an accident many people may scan from one
     # mobile network address, and the details must always open.
@@ -71,7 +82,7 @@ def _refuse(request: Request) -> JSONResponse | None:
     allowed = _MAX_UPLOAD_BODY if path == "/api/upload-photo" else _MAX_BODY
     if not length.isdecimal() or int(length) > allowed:
         return JSONResponse({"error": "Too much data was sent"}, status_code=413)
-    if _is_over_limit(request):
+    if await _is_over_limit(request):
         return JSONResponse(
             {"error": "Too many requests. Please wait a minute. बहुत सारे अनुरोध। कृपया एक मिनट रुकें।"},
             status_code=429,
@@ -85,7 +96,7 @@ def add_security(app: FastAPI) -> None:
 
     @app.middleware("http")
     async def security(request: Request, call_next):
-        response = _refuse(request) or await call_next(request)
+        response = await _refuse(request) or await call_next(request)
         path = request.url.path
         for name, value in SECURITY_HEADERS.items():
             if name == "Content-Security-Policy" and path.startswith(_API_DOCS):

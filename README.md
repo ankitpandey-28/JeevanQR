@@ -26,7 +26,7 @@ Live Demo: https://jeevan-qr-5tb1.vercel.app/ (Hosted on Vercel)
 - Location sharing with incident reports
 - Take incident photos with the phone camera, upload them to Cloudinary, and share the link on WhatsApp
 - Delete your data and switch off your QR with a private delete code (needs a host with permanent storage)
-- Serverless-friendly backend with lightweight JSON persistence
+- PostgreSQL storage on a public site, JSON files for local development
 
 ---
 
@@ -34,7 +34,7 @@ Live Demo: https://jeevan-qr-5tb1.vercel.app/ (Hosted on Vercel)
 
 - Backend: Python 3.12+, FastAPI (see `backend/`)
 - Frontend: Static HTML, CSS, JavaScript (files in `frontend/`)
-- Storage: JSON files and `uploads/` directory
+- Storage: PostgreSQL, or JSON files locally; photos on Cloudinary
 - Deployment: Vercel (serverless) or any ASGI host (Uvicorn)
 
 ---
@@ -71,7 +71,10 @@ Tests use a temporary folder and never touch `database/` or `uploads/`.
 ## 📚 More
 
 - [Deployment, environment variables and Cloudinary](docs/DEPLOYMENT.md)
+- [PostgreSQL setup](docs/POSTGRESQL_SETUP.md), [database design](docs/DATABASE_ARCHITECTURE.md) and [moving the JSON data](docs/DATA_MIGRATION.md)
 - [Security, privacy and known limits](docs/SECURITY.md)
+- [Privacy](docs/PRIVACY.md) and [pilot readiness](docs/PILOT_READINESS.md)
+- [Audit report](docs/AUDIT_REPORT.md) and [change log](CHANGELOG.md)
 - [Mobile testing checklist](docs/MOBILE_TESTING.md)
 - [Test report](docs/TEST_REPORT.md)
 

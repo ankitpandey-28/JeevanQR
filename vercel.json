@@ -1,9 +1,12 @@
 {
   "version": 2,
+  "regions": ["sin1"],
   "git": {
     "deploymentEnabled": {
       "main": false,
-      "jeevanqr-security-and-bug-fixes": false
+      "jeevanqr-security-and-bug-fixes": false,
+      "postgresql-integration": false,
+      "production-readiness": false
     }
   },
   "builds": [
@@ -24,6 +27,7 @@
         "Permissions-Policy": "camera=(self), geolocation=(self), microphone=()",
         "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",
+        "Strict-Transport-Security": "max-age=31536000",
         "X-Frame-Options": "DENY",
         "X-Robots-Tag": "noindex"
       },

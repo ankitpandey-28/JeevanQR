@@ -419,8 +419,10 @@ def get_stats() -> dict:
 # INITIALIZE ON MODULE LOAD
 # ============================================
 
-ensure_database_dir()
-load_users()
-load_accident_logs()
-load_photos()
+if not settings.uses_postgres:
+    ensure_database_dir()
+    load_users()
+    load_accident_logs()
+    load_photos()
+# Always: a QR that was deleted before PostgreSQL was turned on must stay off
 load_revoked()

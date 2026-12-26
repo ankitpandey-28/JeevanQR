@@ -7,9 +7,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
+from app.db.engine import StorageUnavailable
 from app.middleware.error_handler import (
     generic_exception_handler,
     http_exception_handler,
+    storage_exception_handler,
 )
 from app.middleware.security import add_security
 from app.routers import pages, photos, qr, registration, stats, users
@@ -27,7 +29,10 @@ async def lifespan(app: FastAPI):
     logger.info('=========================================')
     logger.info(f'  Environment: {settings.ENVIRONMENT}')
     logger.info(f'  Serverless: {settings.is_serverless}')
+    logger.info(f"  Storage: {'PostgreSQL' if settings.uses_postgres else 'JSON files'}")
     logger.info('=========================================')
+    if settings.is_serverless and not settings.uses_postgres:
+        logger.warning('DATABASE_URL is not set: nothing is stored, and QR codes cannot be switched off')
     if settings.is_public_site:
         try:
             get_site_url('')
@@ -56,6 +61,7 @@ app.add_middleware(
 
 # Exception handlers
 app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+app.add_exception_handler(StorageUnavailable, storage_exception_handler)
 app.add_exception_handler(Exception, generic_exception_handler)
 
 # Include routers - ORDER MATTERS!
