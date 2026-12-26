@@ -2,7 +2,7 @@
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 
-An emergency QR-based assistance platform that provides instant access to critical information during accidents. Scanning a user's QR gives first responders, bystanders, or family members quick access to emergency details, saved contacts, location data, and one-time incident photos so help can arrive faster.
+An emergency QR-based assistance platform that provides instant access to critical information during accidents. Scanning a user's QR gives first responders, bystanders, or family members quick access to emergency details, saved contacts, location data, and incident photos so help can arrive faster.
 
 Live Demo: https://jeevan-qr-5tb1.vercel.app/ (Hosted on Vercel)
 
@@ -24,8 +24,8 @@ Live Demo: https://jeevan-qr-5tb1.vercel.app/ (Hosted on Vercel)
 - One-tap calling of saved emergency contacts
 - Quick access to government helplines
 - Location sharing with incident reports
-- Upload incident photos with one-time secure view links
-- User privacy controls and delete-data support
+- Take incident photos with the phone camera, upload them to Cloudinary, and share the link on WhatsApp
+- Delete your data and switch off your QR with a private delete code (needs a host with permanent storage)
 - Serverless-friendly backend with lightweight JSON persistence
 
 ---
@@ -48,27 +48,35 @@ git clone https://github.com/VanshRattan/JeevanQR.git
 cd JeevanQR
 ```
 
-2. Backend (FastAPI)
+2. Install and start. One command serves both the API and the pages:
 
 ```bash
-cd backend
-python -m venv .venv
-.venv\Scripts\activate   # Windows
-# source .venv/bin/activate  # macOS / Linux
-pip install -r requirements.txt
-cp .env.example .env
-uvicorn app.main:app --reload --port 3000
+python -m pip install -r backend/requirements.txt
+python -m uvicorn --app-dir backend app.main:app --reload --port 3000
 ```
 
-Open API docs: http://localhost:3000/docs
+Open http://localhost:3000. API docs: http://localhost:3000/docs
 
-3. Frontend
+3. Test
 
 ```bash
-# from repo root
-npx http-server frontend -p 8080
-# open http://localhost:8080
+cd backend && python -m pytest -q && cd ..
+node --test tests/*.cjs
 ```
+
+Tests use a temporary folder and never touch `database/` or `uploads/`.
+
+---
+
+## 📚 More
+
+- [Deployment, environment variables and Cloudinary](docs/DEPLOYMENT.md)
+- [Security, privacy and known limits](docs/SECURITY.md)
+- [Mobile testing checklist](docs/MOBILE_TESTING.md)
+- [Test report](docs/TEST_REPORT.md)
+
+JeevanQR is made for India. It is not run or approved by the government, and it does not contact 112 or any
+hospital by itself: a person has to call.
 
 ---
 
@@ -91,14 +99,4 @@ JeevanQR shortens the time between a crash and help by surfacing the right detai
 ## 🧾 License
 
 This repository is released under the MIT License — see `LICENSE`.
-
----
-
-If you want, I can now:
-
-- add `CONTRIBUTING.md` with a short contribution guide
-- add a GitHub Actions workflow that runs `ruff` and `pytest` on push/PR
-- add badges (build/test/coverage) to the README
-
-Reply with which item to do next.
 

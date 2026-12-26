@@ -17,7 +17,6 @@
   const qrSection = document.getElementById('qrSection');
 
   // State
-  let helplineCount = 0;
   let userData = {};
 
   // Common Indian helplines
@@ -27,7 +26,7 @@
     { name: 'Fire', number: '101' },
     { name: 'Police', number: '100' },
     { name: 'Women Helpline', number: '1091' },
-    { name: 'Road Accident Emergency', number: '1073' }
+    { name: 'National Highway Helpline', number: '1033' }
   ];
 
   // API base (can be set by /js/config.js). Leave empty to use relative paths.
@@ -59,6 +58,7 @@
     if (!/^[0-9+()\-\s]+$/.test(phone)) return false;
     // Helplines range from short codes (112, 1091) to toll-free numbers
     const digits = phone.replace(/\D/g, '');
+    if (phone.trim().startsWith('+')) return /^91\d{8,11}$/.test(digits);
     return digits.length >= 3 && digits.length <= 13;
   }
 
@@ -78,15 +78,12 @@
    * @param {boolean} isCommon - Whether this is a common helpline
    */
   function addHelplineFields(name = '', number = '', isCommon = false) {
-    helplineCount++;
-    
     const helplineItem = document.createElement('div');
     helplineItem.className = 'helpline-item';
+    if (isCommon) helplineItem.dataset.common = 'true';
     helplineItem.innerHTML = `
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-        <h3 style="margin: 0; font-size: 1rem;">
-          ${isCommon ? name : `Custom Helpline ${helplineCount - commonHelplines.length}`}
-        </h3>
+        <h3 style="margin: 0; font-size: 1rem;"></h3>
         ${!isCommon ? `<button type="button" class="btn-remove" onclick="removeHelpline(this)">❌ Remove</button>` : ''}
       </div>
       <label>
@@ -95,7 +92,6 @@
       <input
         type="text"
         class="helpline-name"
-        value="${name}"
         placeholder="e.g. Medical Emergency"
         ${isCommon ? 'readonly' : 'required'}
       />
@@ -106,17 +102,33 @@
       <input
         type="tel"
         class="helpline-number"
-        value="${number}"
         inputmode="tel"
         placeholder="e.g. 112"
         ${isCommon ? 'readonly' : 'required'}
       />
       <div class="info-text">
-        ${isCommon ? 'Official government helpline' : 'Enter official helpline number'}
+        ${number === '108' && isCommon
+          ? 'Works in most states, not all. If it does not connect, call 112. हर राज्य में नहीं चलता; न लगे तो 112 पर कॉल करें।'
+          : isCommon ? 'Public helpline' : 'Enter official helpline number'}
       </div>
     `;
     
+    // Names are typed by the user, so they are never inserted as HTML
+    helplineItem.querySelector('h3').textContent = name;
+    helplineItem.querySelector('.helpline-name').value = name;
+    helplineItem.querySelector('.helpline-number').value = number;
+
     helplinesList.appendChild(helplineItem);
+    renumberCustomHelplines();
+  }
+
+  /**
+   * Number the custom helplines 1, 2, 3... and leave the common ones alone
+   */
+  function renumberCustomHelplines() {
+    helplinesList.querySelectorAll('.helpline-item:not([data-common])').forEach((item, index) => {
+      item.querySelector('h3').textContent = `Custom Helpline ${index + 1}`;
+    });
   }
 
   /**
@@ -126,15 +138,7 @@
   function removeHelpline(button) {
     const helplineItem = button.closest('.helpline-item');
     helplineItem.remove();
-    
-    // Renumber remaining custom helplines
-    const customHelplines = helplinesList.querySelectorAll('.helpline-item:not([data-common])');
-    customHelplines.forEach((item, index) => {
-      const header = item.querySelector('h3');
-      if (header) {
-        header.textContent = `Custom Helpline ${index + 1}`;
-      }
-    });
+    renumberCustomHelplines();
   }
 
   /**
@@ -152,7 +156,7 @@
       const name = nameInput ? nameInput.value.trim() : '';
       const number = numberInput ? numberInput.value.trim() : '';
       
-      if (name && number) {
+      if (name || number) {
         helplines.push({ name, number });
       }
     });
@@ -173,6 +177,10 @@
     }
     
     for (const helpline of helplines) {
+      if (!helpline.name || !helpline.number) {
+        showError('Please enter both a name and a number for each helpline. कृपया हर हेल्पलाइन का नाम और नंबर दोनों दें।');
+        return false;
+      }
       if (!isValidIndianPhone(helpline.number)) {
         showError(`Invalid helpline number for ${helpline.name}. कृपया सही नंबर दें।`);
         return false;
@@ -217,27 +225,42 @@
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || 'Failed to register user');
+        throw Object.assign(new Error(data.error || 'Failed to register user'), { reason: data.error });
       }
 
       const data = await res.json();
-      const { token } = data;
+      const { token, manageKey } = data;
+      if (manageKey) saveDeleteCode(token, manageKey);
 
       successEl.textContent = 'Emergency QR generated successfully. आपातकालीन QR बन गया है।';
       successEl.classList.remove('hidden');
 
       // Clear session storage
       sessionStorage.removeItem('emergencyContacts');
+      sessionStorage.removeItem('governmentHelplines');
       sessionStorage.removeItem('userData');
 
       window.location.href = '/qr.html?token=' + encodeURIComponent(token);
 
     } catch (err) {
       console.error('Registration error:', err);
-      showError('Unable to generate QR. कृपया बाद में पुनः प्रयास करें।');
+      showError(err.reason || 'Unable to generate QR. कृपया बाद में पुनः प्रयास करें।');
     } finally {
       generateBtn.disabled = false;
       generateBtn.innerHTML = 'Generate Emergency QR<br />आपातकालीन QR बनाएं';
+    }
+  }
+
+  /**
+   * Remember the delete code in this browser, for the QR and privacy pages
+   */
+  function saveDeleteCode(token, manageKey) {
+    try {
+      const saved = JSON.parse(localStorage.getItem('myQRCodes') || '[]');
+      saved.push({ token, manageKey });
+      localStorage.setItem('myQRCodes', JSON.stringify(saved));
+    } catch (e) {
+      console.error('Could not save the delete code:', e);
     }
   }
 
@@ -296,7 +319,7 @@
       
       // Add saved helplines
       helplines.forEach(helpline => {
-        const isCommon = commonHelplines.some(common => common.number === helpline.number);
+        const isCommon = commonHelplines.some(common => common.name === helpline.name && common.number === helpline.number);
         addHelplineFields(helpline.name, helpline.number, isCommon);
       });
     }

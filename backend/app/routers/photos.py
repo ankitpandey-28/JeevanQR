@@ -1,5 +1,4 @@
-import random
-import time as time_mod
+import secrets
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
@@ -14,7 +13,17 @@ from app.database import (
 )
 from app.utils.helpers import generate_token
 
+MAX_PHOTO_BYTES = 5 * 1024 * 1024
+
 photo_upload_field = File(...)
+
+
+def looks_like_photo(contents: bytes) -> bool:
+    """Check the first bytes, because the type sent by the browser can be anything."""
+    return (
+        contents.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n"))
+        or (contents[:4] == b"RIFF" and contents[8:12] == b"WEBP")
+    )
 
 
 def get_photo_upload(photo: UploadFile = photo_upload_field) -> UploadFile:
@@ -49,13 +58,15 @@ async def upload_photo(
         return JSONResponse(content={'error': 'Only image files are allowed'}, status_code=400)
     
     # Check file size (5MB limit)
-    contents = await photo.read()
-    if len(contents) > 5 * 1024 * 1024:
+    contents = await photo.read(MAX_PHOTO_BYTES + 1)
+    if len(contents) > MAX_PHOTO_BYTES:
         return JSONResponse(content={'error': 'File too large. Maximum 5MB.'}, status_code=400)
     
-    # Generate unique filename
-    unique_suffix = f"{int(time_mod.time() * 1000)}-{random.randint(0, 999999999)}"
-    filename = f"emergency-{unique_suffix}.jpg"
+    if not looks_like_photo(contents):
+        return JSONResponse(content={'error': 'The file is not a JPEG, PNG or WebP photo'}, status_code=400)
+
+    # The name must not be guessable: the file can be opened by anyone who has it
+    filename = f"emergency-{secrets.token_hex(16)}.jpg"
     
     # Save file to uploads directory
     if not settings.is_serverless:
@@ -69,10 +80,10 @@ async def upload_photo(
     # Log photo upload
     log_photo_upload(token, {
         'filename': filename,
-        'originalName': photo.filename,
+        'originalName': (photo.filename or '')[:100],
         'size': len(contents),
-        'patientName': patientName,
-        'timestamp': timestamp,
+        'patientName': patientName[:100],
+        'timestamp': timestamp[:40],
         'uploadedAt': datetime.now(timezone.utc).isoformat(),
         'viewToken': view_token
     })

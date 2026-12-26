@@ -167,20 +167,43 @@
     }
   }
 
+  // The delete code is kept only in the browser that made the QR
+  function showDeleteCode() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('myQRCodes') || '[]').find((qr) => qr.token === token);
+      if (!saved) return;
+      document.getElementById('deleteCode').textContent = saved.manageKey;
+      document.getElementById('deleteInfo').classList.remove('hidden');
+    } catch (e) {
+      // Storage is blocked; the QR itself still works
+    }
+  }
+  showDeleteCode();
+
   if (!token) {
     qrInfo.innerHTML = '<span class="error">Missing token. Please generate your QR again.</span>';
     qrImage.style.display = 'none';
     downloadLink.classList.add('hidden');
   } else {
-    const qrSrc = API_BASE + '/api/qr/' + encodeURIComponent(token);
+    // v=2 skips images that browsers cached for a year with a temporary address
+    const qrSrc = API_BASE + '/api/qr/' + encodeURIComponent(token) + '?v=2';
     qrImage.src = qrSrc;
     downloadLink.href = qrSrc;
     downloadLink.addEventListener('click', downloadQrImage);
 
-    qrImage.onerror = function () {
+    qrImage.onerror = async function () {
       qrInfo.innerHTML = '<span class="error">Unable to load QR code. Please try again.</span>';
       qrImage.style.display = 'none';
       downloadLink.classList.add('hidden');
+
+      // An image cannot say why it failed, so ask the server for its reason
+      try {
+        const response = await fetch(qrSrc);
+        const { error } = await response.json();
+        if (error) qrInfo.querySelector('.error').textContent = error;
+      } catch (e) {
+        // Keep the general message
+      }
     };
 
     qrImage.onload = function () {

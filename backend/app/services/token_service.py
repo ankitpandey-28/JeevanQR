@@ -62,6 +62,28 @@ def encode_user_token(user: dict) -> str:
     return f"{payload}.{_sign(payload)}" if settings.TOKEN_SECRET else payload
 
 
+def token_fingerprint(token: str) -> str:
+    """Identify a QR code by its contents.
+
+    The same contents can be written as slightly different tokens (without the
+    signature, or with extra characters), which must all count as one QR code.
+    """
+    payload = token.partition(".")[0]
+    try:
+        content = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+        content = json.dumps(json.loads(content), sort_keys=True).encode()
+    except (ValueError, RecursionError):
+        content = token.encode("utf-8", "replace")
+    return hashlib.sha256(content).hexdigest()
+
+
+def _text(value: object) -> str:
+    """Return text or a number as text. Anything else is not from this app."""
+    if isinstance(value, bool) or not isinstance(value, str | int):
+        raise TypeError("unexpected value in token")
+    return str(value)
+
+
 def decode_user_token(token: str) -> dict | None:
     """Decode user data from a self-contained base64url token.
 
@@ -89,13 +111,13 @@ def decode_user_token(token: str) -> dict | None:
         data = json.loads(json_str)
 
         return {
-            "fullName": data["n"],
-            "bloodGroup": data["b"],
+            "fullName": _text(data["n"]),
+            "bloodGroup": _text(data["b"]),
             "emergencyContacts": [
-                {"name": c["n"], "phone": c["p"]} for c in data["e"]
+                {"name": _text(c["n"]), "phone": _text(c["p"])} for c in data["e"]
             ],
             "governmentHelplines": [
-                {"name": h["n"], "number": h["p"]} for h in data["g"]
+                {"name": _text(h["n"]), "number": _text(h["p"])} for h in data["g"]
             ],
             "createdAt": datetime.fromtimestamp(
                 data["t"] / 1000, tz=timezone.utc

@@ -20,13 +20,14 @@
   }
 
   /**
-   * Decode base64 encoded contact
+   * Decode base64 encoded contact. Numbers saved as 91XXXXXXXXXX get their +
+   * back: without it an Indian phone would dial a wrong number.
    * @param {string} encoded - Base64 encoded string
    * @returns {string|null}
    */
   function decodeContact(encoded) {
     try {
-      return atob(encoded);
+      return atob(encoded).replace(/^91(?=[1-9]\d{9}$)/, '+91');
     } catch (e) {
       return null;
     }
@@ -58,6 +59,7 @@
   const governmentHelplinesListEl = document.getElementById('governmentHelplinesList');
   const loadErrorEl = document.getElementById('loadError');
   const cameraBtn = document.getElementById('cameraBtn');
+  const nativeCameraBtn = document.getElementById('nativeCameraBtn');
   const cameraStatus = document.getElementById('cameraStatus');
   const cameraPreview = document.getElementById('cameraPreview');
   const cameraVideo = document.getElementById('cameraVideo');
@@ -66,6 +68,7 @@
   const photoResult = document.getElementById('photoResult');
   const capturedPhoto = document.getElementById('capturedPhoto');
   const photoStatus = document.getElementById('photoStatus');
+  const photoRetryBtn = document.getElementById('photoRetryBtn');
   const photoShareActions = document.getElementById('photoShareActions');
   const photoShareStartBtn = document.getElementById('photoShareStartBtn');
   const photoShareDashboard = document.getElementById('photoShareDashboard');
@@ -97,6 +100,7 @@
   let locationService = null;
   let cameraService = null;
   let currentPhotoUpload = null;
+  let photoLocation = null;
   let currentLocationData = null;
 
   // ============================================
@@ -111,21 +115,17 @@
    */
   async function loadPublicData() {
     try {
-      console.log('Loading data for token:', token);
-      console.log('API request URL:', API_BASE + '/api/users/' + encodeURIComponent(token) + '/public');
-      
       const res = await fetch(API_BASE + '/api/users/' + encodeURIComponent(token) + '/public');
       
-      console.log('Response status:', res.status);
-      console.log('Response ok:', res.ok);
-      
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+        const { error } = await res.json().catch(() => ({}));
+        throw Object.assign(new Error(error || `HTTP ${res.status}`), { invalid: res.status < 500 });
       }
       
       const data = await res.json();
-      console.log('Received data:', data);
       patientData = data;
+      loadErrorEl.classList.add('hidden');
+      locationBtn.disabled = false;
 
       personNameEl.textContent = data.fullName;
       personBloodEl.textContent = 'Blood Group: ' + data.bloodGroup;
@@ -151,7 +151,7 @@
         helplineDiv.appendChild(createCallButton(
           'btn-large btn-helpline',
           [`🚨 Call ${helpline.name}`, `🚨 ${helpline.name}: ${helpline.number}`],
-          () => { window.location.href = 'tel:' + encodeURIComponent(helpline.number); }
+          () => { window.location.href = 'tel:' + helpline.number.replace(/[^\d+]/g, ''); }
         ));
         governmentHelplinesListEl.appendChild(helplineDiv);
       });
@@ -165,14 +165,16 @@
 
     } catch (err) {
       console.error('Failed to load user data:', err);
-      console.error('Error details:', err.message);
-      console.error('Token used:', token);
       
-      personNameEl.textContent = 'QR not valid';
+      // A bad connection must not make a good QR look broken
+      personNameEl.textContent = err.invalid ? 'QR not valid' : 'Details not loaded / जानकारी लोड नहीं हुई';
       personBloodEl.textContent = '';
       emergencyContactsListEl.innerHTML = '';
       governmentHelplinesListEl.innerHTML = '';
-      loadErrorEl.textContent = `Unable to load details. ${err.message}`;
+      const reason = err.invalid ? err.message
+        : 'Check the internet and reload this page. इंटरनेट जांचें और पेज फिर खोलें।';
+      loadErrorEl.textContent = `Unable to load details. जानकारी नहीं मिली। ${reason} `
+        + 'In an emergency call 112 now. आपातकाल में अभी 112 पर कॉल करें।';
       loadErrorEl.classList.remove('hidden');
       locationBtn.disabled = true;
     }
@@ -308,6 +310,12 @@
   // EVENT HANDLERS
   // ============================================
 
+  function closeCameraPreview() {
+    if (cameraService) cameraService.closeCamera(cameraVideo);
+    cameraPreview.classList.add('hidden');
+    cameraBtn.classList.remove('hidden');
+  }
+
   /**
    * Handle camera button click
    */
@@ -317,47 +325,38 @@
       return;
     }
 
-    // Check camera availability
     if (!cameraService.isCameraAvailable()) {
-      cameraStatus.textContent = 'Camera not available on this device. इस डिवाइस पर कैमरा उपलब्ध नहीं है।';
+      cameraStatus.textContent = 'Live camera is not available here (it needs an https:// page). Use the phone camera app below. '
+        + 'यहां लाइव कैमरा उपलब्ध नहीं है। नीचे से फोन का कैमरा ऐप खोलें।';
+      nativeCameraBtn.classList.remove('hidden');
       return;
     }
 
-    // Request camera permission
-    const permission = await cameraService.requestCameraPermission();
-    if (!permission.success) {
-      cameraStatus.textContent = `Camera permission denied: ${permission.error}`;
-      return;
-    }
-
-    // Show camera preview
-    cameraStatus.textContent = 'Camera ready! Position to capture accident scene. कैमरा तैयार! दुर्घटना दृश्य कैप्चर करने के लिए स्थित करें।';
+    cameraBtn.disabled = true;
+    cameraStatus.textContent = 'Opening camera... Allow it if asked. कैमरा खुल रहा है... पूछने पर अनुमति दें।';
+    // Shown before opening: some browsers do not play a hidden video
     cameraPreview.classList.remove('hidden');
-    cameraBtn.classList.add('hidden');
-
-    // Start camera stream
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ 
-        video: { 
-          facingMode: 'environment',
-          width: { ideal: 1280 },
-          height: { ideal: 720 }
-        } 
+      await cameraService.openCamera(cameraVideo, (error) => {
+        closeCameraPreview();
+        cameraStatus.textContent = `❌ ${error.message}`;
       });
-      
-      cameraVideo.srcObject = stream;
-      cameraVideo.play();
-      
+      cameraBtn.classList.add('hidden');
+      nativeCameraBtn.classList.add('hidden');
+      cameraStatus.textContent = 'Camera ready! Position to capture accident scene. कैमरा तैयार! दुर्घटना दृश्य कैप्चर करने के लिए स्थित करें।';
     } catch (error) {
+      if (error.cancelled) return; // The preview is already closed
       console.error('Camera error:', error);
-      cameraStatus.textContent = `Camera error: ${error.message}`;
-      cameraPreview.classList.add('hidden');
-      cameraBtn.classList.remove('hidden');
+      closeCameraPreview();
+      cameraStatus.textContent = `❌ ${error.message}`;
+      nativeCameraBtn.classList.remove('hidden');
+    } finally {
+      cameraBtn.disabled = false;
     }
   }
 
   /**
-   * Handle photo capture
+   * Handle photo capture. An earlier photo stays usable until a new one is taken.
    */
   async function handleCapturePhoto() {
     if (!cameraService || !patientData) {
@@ -365,52 +364,76 @@
       return;
     }
 
+    captureBtn.disabled = true;
+    cameraStatus.textContent = 'Capturing photo... फोटो कैप्चर रही है...';
     try {
-      cameraStatus.textContent = 'Capturing photo... फोटो कैप्चर रही है...';
-      captureBtn.disabled = true;
-
-      // Capture photo
-      const result = await cameraService.capturePhoto();
-      if (!result.success) {
-        throw new Error('Failed to capture photo');
-      }
-
-      // Show captured photo
-      capturedPhoto.src = result.photoUrl;
-      photoResult.classList.remove('hidden');
-      cameraPreview.classList.add('hidden');
-
-      // Upload photo only, then allow manual share
-      cameraStatus.textContent = 'Uploading photo... फोटो अपलोड हो रहा है...';
-      const uploadResult = await cameraService.uploadPhoto(token, patientData.fullName);
-      if (!uploadResult.success) {
-        throw new Error('Failed to upload photo');
-      }
-
-      currentPhotoUpload = uploadResult;
-      photoStatus.innerHTML = `
-        ✅ Photo uploaded successfully.<br>
-        📤 Ready to share with emergency contacts.<br>
-        ${uploadResult.oneTime ? '⚠️ One-time access only' : '⚠️ Anyone with the link can open this photo'}
-      `;
-      photoShareActions.classList.remove('hidden');
-      cameraStatus.textContent = 'Photo is ready to share. Tap the button below.';
-
-      if (cameraVideo.srcObject) {
-        cameraVideo.srcObject.getTracks().forEach(track => track.stop());
-      }
-
-      cameraService.clearPhoto();
-
+      const photo = await cameraService.capturePhoto(cameraVideo);
+      closeCameraPreview();
+      showNewPhoto(photo);
     } catch (error) {
       console.error('Photo capture error:', error);
-      cameraStatus.textContent = `❌ Photo capture failed: ${error.message}`;
-      
-      if (cameraVideo.srcObject) {
-        cameraVideo.srcObject.getTracks().forEach(track => track.stop());
+      cameraStatus.textContent = `❌ ${error.message}`;
+      // Leave a working preview open so that the next try is one tap away
+      const stream = cameraVideo.srcObject;
+      if (!stream || !stream.getVideoTracks().some((track) => track.readyState === 'live')) {
+        closeCameraPreview();
       }
+      return;
     } finally {
       captureBtn.disabled = false;
+    }
+    await uploadCurrentPhoto();
+  }
+
+  /**
+   * Take the photo with the phone's camera app instead of the live preview
+   */
+  async function handleNativeCamera() {
+    if (!cameraService || !patientData) {
+      cameraStatus.textContent = 'Service not ready. कृपया प्रतीक्षा करें।';
+      return;
+    }
+    try {
+      showNewPhoto(await cameraService.pickPhoto());
+    } catch (error) {
+      cameraStatus.textContent = `❌ ${error.message}`;
+      return;
+    }
+    await uploadCurrentPhoto();
+  }
+
+  function showNewPhoto(photo) {
+    // Forget the earlier upload so that it cannot be shared in place of this photo
+    currentPhotoUpload = null;
+    hidePhotoShareDashboard();
+    photoStatus.textContent = '';
+    capturedPhoto.src = photo.photoUrl;
+    photoResult.classList.remove('hidden');
+  }
+
+  /**
+   * Upload the captured photo. If it fails the photo stays, with a Retry button.
+   */
+  async function uploadCurrentPhoto() {
+    const photo = cameraService.photoData;
+    photoRetryBtn.classList.add('hidden');
+    cameraStatus.textContent = 'Uploading photo... फोटो अपलोड हो रहा है...';
+    try {
+      const uploadResult = await cameraService.uploadPhoto(token, patientData.fullName);
+      if (cameraService.photoData !== photo) return; // A newer photo replaced this one
+
+      currentPhotoUpload = uploadResult;
+      photoStatus.textContent = '✅ Photo uploaded. फोटो अपलोड हो गई। '
+        + (uploadResult.oneTime
+          ? '⚠️ The link opens only once, so share it with one contact. लिंक केवल एक बार खुलेगा।'
+          : '⚠️ Anyone who has the link can open this photo. जिसके पास लिंक है वह यह फोटो देख सकता है।');
+      photoShareActions.classList.remove('hidden');
+      cameraStatus.textContent = 'Photo is ready to share. Tap the button below. फोटो भेजने के लिए तैयार है।';
+    } catch (error) {
+      if (cameraService.photoData !== photo) return;
+      console.error('Photo upload error:', error);
+      cameraStatus.textContent = `❌ ${error.message}`;
+      photoRetryBtn.classList.remove('hidden');
     }
   }
 
@@ -418,24 +441,18 @@
    * Handle camera cancel
    */
   function handleCancelCamera() {
-    // Stop camera stream
-    if (cameraVideo.srcObject) {
-      cameraVideo.srcObject.getTracks().forEach(track => track.stop());
-    }
-
-    // Hide preview, show button
-    cameraPreview.classList.add('hidden');
-    cameraBtn.classList.remove('hidden');
-    photoResult.classList.add('hidden');
+    closeCameraPreview();
     cameraStatus.textContent = '';
-    photoShareActions.classList.add('hidden');
-    photoShareDashboard.classList.add('hidden');
-    currentPhotoUpload = null;
+  }
 
-    // Clear camera service
-    if (cameraService) {
-      cameraService.clearPhoto();
-    }
+  /**
+   * Phones stop the camera when the page goes to the background; turn it off
+   * properly so that it is never left on
+   */
+  function handlePageHidden() {
+    if (cameraPreview.classList.contains('hidden') || (!cameraVideo.srcObject && !cameraBtn.disabled)) return;
+    closeCameraPreview();
+    cameraStatus.textContent = 'The camera was turned off. Tap to open it again. कैमरा बंद कर दिया गया। फिर खोलने के लिए बटन दबाएं।';
   }
 
   function handlePhotoShareStart() {
@@ -444,10 +461,13 @@
       return;
     }
 
+    // Start GPS now: if it is slow after the next tap, browsers block WhatsApp
+    photoLocation = cameraService.getLocationData();
+    photoLocation.catch(() => {}); // Reported when sharing
     renderContactSelection(photoContactList, patientData.emergencyContacts);
     photoShareDashboard.classList.remove('hidden');
     photoShareActions.classList.add('hidden');
-    photoStatus.textContent = 'Choose contacts to share the photo with.';
+    photoStatus.textContent = 'Choose contacts to share the photo with. फोटो भेजने के लिए संपर्क चुनें।';
   }
 
   async function handlePhotoShareConfirm() {
@@ -462,24 +482,55 @@
       return;
     }
 
-    photoStatus.textContent = 'Sharing photo...';
+    photoStatus.textContent = 'Getting location and preparing messages... लोकेशन ली जा रही है...';
+    photoShareConfirmBtn.disabled = true;
 
     try {
       const shareResult = await cameraService.sharePhotoToAllContacts(
         patientData.fullName,
         selectedContacts,
         currentPhotoUpload.photoUrl,
-        currentPhotoUpload.secureUrl
+        currentPhotoUpload.secureUrl,
+        {
+          bloodGroup: patientData.bloodGroup,
+          contactNames: patientData.emergencyContacts.map((contact) => contact.name),
+          location: photoLocation
+        }
       );
-
-      photoStatus.innerHTML = `✅ Photo share opened.<br>${shareResult.message}`;
-      showFailedContacts(photoStatus, shareResult.results);
-      currentPhotoUpload = null;
+      showPhotoShareResults(shareResult);
       hidePhotoShareDashboard();
+      photoShareActions.classList.remove('hidden'); // To share with someone else
     } catch (error) {
       console.error('Photo share error:', error);
       photoStatus.textContent = `❌ Share failed: ${error.message}`;
+    } finally {
+      photoShareConfirmBtn.disabled = false;
     }
+  }
+
+  /**
+   * Show one button per contact: one tap opens one chat, so a blocked window
+   * never loses the other contacts
+   */
+  function showPhotoShareResults(result) {
+    const chats = result.results.filter((chat) => chat.url);
+    const isSMS = result.method === 'SMS';
+    const nextStep = isSMS ? TAP_FOR_SMS
+      : chats.some((chat) => chat.status === 'opened') ? `📤 ${NOT_SENT} ${PRESS_SEND}` : TAP_TO_OPEN;
+    photoStatus.textContent = nextStep + (result.hasLocation ? ''
+      : ` ⚠️ Location was not available, so the message has only the photo. लोकेशन नहीं मिली। ${LOCATION_ERRORS[result.locationErrorCode] || ''}`);
+    chats.forEach((chat) => {
+      const button = createCallButton(
+        'btn-large btn-secondary',
+        isSMS
+          ? [`Send SMS to ${chat.contact}`, `${chat.contact} को SMS भेजें`]
+          : [`💬 Open WhatsApp for ${chat.contact}`, `💬 ${chat.contact} के लिए WhatsApp खोलें`],
+        () => { if (isSMS || !window.open(chat.url, '_blank')) window.location.href = chat.url; }
+      );
+      button.style.marginTop = '8px';
+      photoStatus.appendChild(button);
+    });
+    showFailedContacts(photoStatus, result.results);
   }
 
   function handlePhotoShareCancel() {
@@ -572,7 +623,7 @@
     }
 
     // Trigger phone dialer (number not shown on page)
-    window.location.href = 'tel:' + encodeURIComponent(number);
+    window.location.href = 'tel:' + number.replace(/[^\d+]/g, '');
   }
 
   /**
@@ -639,37 +690,6 @@
     }
   }
 
-  /**
-   * Handle SMS sharing
-   */
-  function handleShareSMS() {
-    if (!locationService || !patientData) return;
-
-    try {
-      const result = locationService.shareLocationViaSMS(
-        patientData.fullName, 
-        patientData.emergencyContacts
-      );
-      
-      // Display SMS links
-      smsLinks.innerHTML = '';
-      result.links.forEach(link => {
-        const smsBtn = document.createElement('button');
-        smsBtn.className = 'btn-large btn-secondary';
-        smsBtn.textContent = `📱 Send SMS to ${link.name} / ${link.name} को SMS भेजें`;
-        smsBtn.onclick = () => window.location.href = link.smsUrl;
-        smsLinks.appendChild(smsBtn);
-      });
-      
-      smsOptions.classList.remove('hidden');
-      locationStatus.textContent = 'Click contacts to send SMS. संपर्कों पर क्लिक करके SMS भेजें।';
-
-    } catch (error) {
-      console.error('SMS sharing error:', error);
-      alert(`SMS sharing failed: ${error.message}\nSMS साझाकरण विफल: ${error.message}`);
-    }
-  }
-
   // ============================================
   // INITIALIZE
   // ============================================
@@ -681,6 +701,8 @@
   cameraBtn.addEventListener('click', handleCameraClick);
   captureBtn.addEventListener('click', handleCapturePhoto);
   cancelCameraBtn.addEventListener('click', handleCancelCamera);
+  nativeCameraBtn.addEventListener('click', handleNativeCamera);
+  photoRetryBtn.addEventListener('click', uploadCurrentPhoto);
   photoShareStartBtn.addEventListener('click', handlePhotoShareStart);
   photoShareConfirmBtn.addEventListener('click', handlePhotoShareConfirm);
   photoShareCancelBtn.addEventListener('click', handlePhotoShareCancel);
@@ -689,8 +711,16 @@
   locationShareConfirmBtn.addEventListener('click', handleLocationShareConfirm);
   locationShareCancelBtn.addEventListener('click', handleLocationShareCancel);
 
+  window.addEventListener('pagehide', handlePageHidden);
+  window.addEventListener('visibilitychange', () => {
+    if (document.hidden) handlePageHidden();
+  });
+
   // Listen for connectivity changes
-  window.addEventListener('online', updateConnectivityStatus);
+  window.addEventListener('online', () => {
+    updateConnectivityStatus();
+    if (!patientData) loadPublicData();
+  });
   window.addEventListener('offline', updateConnectivityStatus);
 
   // Load data on page load

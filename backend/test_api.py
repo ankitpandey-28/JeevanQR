@@ -24,7 +24,7 @@ class TestRegistrationAPI:
     """POST /api/register - Full API contract verification."""
 
     def test_response_format(self):
-        """Response must contain exactly: token, publicUrl, qrImageUrl."""
+        """Response must contain exactly: token, publicUrl, qrImageUrl, manageKey."""
         resp = client.post("/api/register", json={
             "fullName": "Ravi Kumar",
             "bloodGroup": "B+",
@@ -33,10 +33,27 @@ class TestRegistrationAPI:
         })
         assert resp.status_code == 200
         data = resp.json()
-        assert set(data.keys()) == {"token", "publicUrl", "qrImageUrl"}
+        assert set(data.keys()) == {"token", "publicUrl", "qrImageUrl", "manageKey"}
         assert isinstance(data["token"], str)
         assert data["publicUrl"] == f"/scan/{data['token']}"
         assert data["qrImageUrl"] == f"/api/qr/{data['token']}"
+
+    @pytest.mark.parametrize("blank", ["fullName", "bloodGroup", "contact", "helpline"])
+    def test_blank_values_rejected(self, blank):
+        """Values made only of spaces count as missing."""
+        body = {
+            "fullName": "Ravi Kumar",
+            "bloodGroup": "B+",
+            "emergencyContacts": [{"name": "Sunita", "phone": "9876543210"}],
+            "governmentHelplines": [{"name": "Police", "number": "100"}],
+        }
+        if blank == "contact":
+            body["emergencyContacts"][0]["name"] = "  "
+        elif blank == "helpline":
+            body["governmentHelplines"][0]["name"] = "  "
+        else:
+            body[blank] = "  "
+        assert client.post("/api/register", json=body).status_code == 400
 
     def test_token_is_self_contained(self):
         """Token can be decoded without database lookup (serverless compatible)."""
@@ -195,7 +212,8 @@ class TestQRAPI:
         resp = client.get(f"/api/qr/{token}")
         assert resp.status_code == 200
         assert resp.headers["content-type"] == "image/png"
-        assert "max-age=31536000" in resp.headers.get("cache-control", "")
+        # A cached image could keep an old site address
+        assert resp.headers["cache-control"] == "no-store"
 
     def test_invalid_token_returns_404_with_message(self):
         """Invalid token returns 404 with 'Unknown QR code'."""

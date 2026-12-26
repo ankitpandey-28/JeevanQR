@@ -41,11 +41,6 @@
         margin-top: 16px;
         font-size: 0.9rem;
       }
-      .countdown {
-        color: #d00000;
-        font-weight: bold;
-        font-size: 1.1rem;
-      }
     </style>
   </head>
   <body>
@@ -58,8 +53,8 @@
     <main class="page">
       <section class="card">
         <div class="warning-banner">
-          ⚠️ ONE-TIME ACCESS - This photo will self-destruct after viewing<br>
-          ⚠️ एक बार पहुंच - यह फोटो देखने के बाद स्वयं नष्ट हो जाएगी
+          ⚠️ This link opens only once. Take a screenshot if you need the photo again<br>
+          ⚠️ यह लिंक केवल एक बार खुलता है। फोटो दोबारा चाहिए तो स्क्रीनशॉट ले लें
         </div>
 
         <div class="photo-container">
@@ -72,18 +67,14 @@
             <span id="photoTime"></span><br>
             <span id="photoLocation"></span>
           </div>
-          
-          <div class="countdown" id="countdown">
-            This link will expire in: <span id="timeRemaining">24:00:00</span>
-          </div>
         </div>
       </section>
 
       <section class="good-samaritan">
         <strong>Important Notice:</strong><br>
-        This photo was taken during an emergency situation and is intended only for emergency response coordination. The photo link will expire after first viewing to protect privacy.<br><br>
+        This photo was taken during an emergency situation and is intended only for emergency response coordination. This page opens only once, but the photo itself is not deleted automatically.<br><br>
         <strong>महत्वपूर्ण सूचना:</strong><br>
-        यह फोटो आपातकालीन स्थिति में ली गई थी और केवल आपातकालीन प्रतिक्रिया समन्वय के लिए है। गोपनीयता की सुरक्षा के लिए फोटो लिंक पहली बार देखने के बाद समाप्त हो जाएगी।
+        यह फोटो आपातकालीन स्थिति में ली गई थी और केवल आपातकालीन प्रतिक्रिया समन्वय के लिए है। यह पेज केवल एक बार खुलता है, लेकिन फोटो अपने आप नहीं हटती।
       </section>
     </main>
 
@@ -110,45 +101,11 @@
           
           document.getElementById('photoLocation').textContent = 
             `Patient: ${photoInfo.patientName}`;
-          
-          // Start countdown
-          startCountdown(photoInfo.uploadedAt);
-          
         } catch (error) {
           console.error('Error loading photo:', error);
           document.querySelector('.photo-container').innerHTML = 
             '<div class="error">Photo not found or expired<br>फोटो नहीं मिली या समाप्त हो गई</div>';
         }
-      }
-      
-      // Countdown timer
-      function startCountdown(uploadedAt) {
-        const uploadedTime = new Date(uploadedAt);
-        const expiryTime = new Date(uploadedTime.getTime() + 24 * 60 * 60 * 1000); // 24 hours
-        
-        function updateCountdown() {
-          const now = new Date();
-          const timeRemaining = expiryTime - now;
-          
-          if (timeRemaining <= 0) {
-            document.getElementById('timeRemaining').textContent = 'EXPIRED';
-            document.getElementById('emergencyPhoto').style.display = 'none';
-            document.querySelector('.photo-container').innerHTML = 
-              '<div class="error">Photo link expired<br>फोटो लिंक समाप्त हो गई</div>';
-            return;
-          }
-          
-          const hours = Math.floor(timeRemaining / (1000 * 60 * 60));
-          const minutes = Math.floor((timeRemaining % (1000 * 60 * 60)) / (1000 * 60));
-          const seconds = Math.floor((timeRemaining % (1000 * 60)) / 1000);
-          
-          document.getElementById('timeRemaining').textContent = 
-            `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-          
-          setTimeout(updateCountdown, 1000);
-        }
-        
-        updateCountdown();
       }
       
       // Load photo on page load

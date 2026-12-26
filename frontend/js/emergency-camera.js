@@ -1,24 +1,100 @@
 /**
  * Camera Service for Emergency Photo Capture
- * Handles photo capture, upload, and secure sharing
+ * Handles photo capture, upload, and sharing
  */
 
-// Set your Cloudinary free account details here or in frontend/js/config.js
-const CLOUDINARY_UPLOAD_URL = window.CLOUDINARY_UPLOAD_URL || 'https://api.cloudinary.com/v1_1/<your_cloud_name>/upload';
-const CLOUDINARY_UPLOAD_PRESET = window.CLOUDINARY_UPLOAD_PRESET || '<your_unsigned_upload_preset>';
+// Cloudinary values come from frontend/js/config.js. They are public: an
+// unsigned upload never needs the API secret, which must not be put here.
+const CLOUDINARY_UPLOAD_PATTERN = /^https:\/\/api\.cloudinary\.com\/v1_1\/([A-Za-z0-9_-]+)\/(?:(?:image|auto)\/)?upload$/;
+const CLOUDINARY_SETUP_ERROR = 'Photo upload is not set up on this site: the Cloudinary upload preset is missing in js/config.js. '
+  + 'You can still call and share the location. इस साइट पर फोटो अपलोड चालू नहीं है। आप कॉल कर सकते हैं और लोकेशन भेज सकते हैं।';
+
+const UPLOAD_TIMEOUT_MS = 45000;
+const LOCATION_WAIT_MS = 12000;
+const MAX_PHOTO_SIDE = 1600;
+
+// Shown to the helper when the camera cannot be opened, by DOMException name
+const CAMERA_ERRORS = {
+  NotAllowedError: 'Camera permission was denied. Allow the camera in your browser settings and try again, or use the phone camera app below. कैमरे की अनुमति नहीं मिली। अनुमति दें या नीचे से फोन का कैमरा ऐप खोलें।',
+  NotFoundError: 'No camera was found on this device. इस डिवाइस पर कैमरा नहीं मिला।',
+  NotReadableError: 'The camera is being used by another app. Close it and try again. कैमरा दूसरे ऐप में चल रहा है। उसे बंद करके फिर कोशिश करें।',
+  AbortError: 'The camera could not start. Please try again. कैमरा शुरू नहीं हुआ। कृपया फिर कोशिश करें।'
+};
+const CAMERA_STOPPED = 'The camera stopped. Please try again. कैमरा बंद हो गया। कृपया फिर कोशिश करें।';
+const PHOTO_BLACK = 'The photo is completely black. Uncover the camera or move to some light, then try again. फोटो पूरी काली है। कैमरे से हाथ हटाएं या रोशनी में जाकर फिर कोशिश करें।';
+const PHOTO_INVALID = 'The photo could not be read. Please take it again. फोटो सही नहीं है। कृपया फिर से लें।';
 
 class EmergencyCameraService {
   constructor() {
-    this.photoData = null;
-    this.photoUrl = null;
-    this.isPhotoShared = false;
+    this.stream = null;
+    this.opening = null;
+    this.clearPhoto();
   }
 
+  // ============================================
+  // CAMERA
+  // ============================================
+
   /**
-   * Check if camera is available
+   * Check if a live camera preview is possible. Browsers allow it only on
+   * https:// pages (and localhost).
    */
   isCameraAvailable() {
     return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  }
+
+  /**
+   * Open the back camera and show it in a video element
+   * @param {HTMLVideoElement} video
+   * @param {Function} [onStopped] - Called if the phone takes the camera away
+   */
+  async openCamera(video, onStopped) {
+    this.closeCamera(video);
+    const opening = {};
+    this.opening = opening;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: 'environment', // Prefer the back camera
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        }
+      });
+      if (this.opening !== opening) {
+        // Closed again while the browser was still asking for permission
+        stream.getTracks().forEach(track => track.stop());
+        throw Object.assign(new Error('Cancelled'), { cancelled: true });
+      }
+      this.stream = stream;
+      stream.getVideoTracks().forEach(track => {
+        // Not fired by our own stop(): only when the camera is really lost
+        track.addEventListener('ended', () => {
+          if (this.stream === stream && onStopped) onStopped(new Error(CAMERA_STOPPED));
+        });
+      });
+      video.muted = true;
+      video.playsInline = true; // iPhones otherwise open it full screen
+      video.srcObject = stream;
+      await video.play();
+    } catch (error) {
+      if (error.cancelled || this.opening !== opening) {
+        throw Object.assign(new Error('Cancelled'), { cancelled: true });
+      }
+      this.closeCamera(video);
+      throw new Error(CAMERA_ERRORS[error.name] || `Camera error: ${error.message}`);
+    }
+  }
+
+  /**
+   * Turn the camera off
+   */
+  closeCamera(video) {
+    const stream = this.stream;
+    this.stream = null;
+    this.opening = null;
+    if (stream) stream.getTracks().forEach(track => track.stop());
+    if (video) video.srcObject = null;
   }
 
   /**
@@ -26,101 +102,209 @@ class EmergencyCameraService {
    */
   async requestCameraPermission() {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ 
-        video: { 
-          facingMode: 'environment', // Use back camera
-          width: { ideal: 1280 },
-          height: { ideal: 720 }
-        } 
-      });
-      
-      // Stop the stream immediately (just checking permission)
-      stream.getTracks().forEach(track => track.stop());
+      await this.openCamera(document.createElement('video'));
       return { success: true };
     } catch (error) {
-      console.error('Camera permission error:', error);
       return { success: false, error: error.message };
+    } finally {
+      this.closeCamera();
     }
   }
 
   /**
-   * Capture photo from camera
+   * Take the photo from the live preview. The earlier photo, if any, is
+   * replaced only when the new one is good.
+   * @param {HTMLVideoElement} [preview] - Playing preview; opened briefly if left out
    */
-  async capturePhoto() {
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      return new Promise((resolve, reject) => {
-        navigator.mediaDevices.getUserMedia({ 
-          video: { 
-            facingMode: 'environment',
-            width: { ideal: 1280 },
-            height: { ideal: 720 }
-          } 
-        })
-        .then(stream => {
-          const video = document.createElement('video');
-          video.srcObject = stream;
-          video.play();
-
-          video.onloadedmetadata = () => {
-            const canvas = document.createElement('canvas');
-            canvas.width = video.videoWidth;
-            canvas.height = video.videoHeight;
-            
-            const context = canvas.getContext('2d');
-            context.drawImage(video, 0, 0);
-            
-            // Stop camera stream
-            stream.getTracks().forEach(track => track.stop());
-            
-            // Convert to blob and data URL
-            canvas.toBlob((blob) => {
-              this.photoData = blob;
-              this.photoUrl = canvas.toDataURL('image/jpeg', 0.8);
-              resolve({
-                success: true,
-                photoUrl: this.photoUrl,
-                photoData: blob
-              });
-            }, 'image/jpeg', 0.8);
-          };
-        })
-        .catch(error => {
-          reject(error);
-        });
-      });
+  async capturePhoto(preview) {
+    if (!preview) {
+      const video = document.createElement('video');
+      try {
+        await this.openCamera(video);
+        return await this.capturePhoto(video);
+      } finally {
+        this.closeCamera(video);
+      }
     }
 
+    // A phone call or another app can take the camera away, leaving a black picture
+    const live = !!preview.srcObject && preview.srcObject.getVideoTracks()
+      .some(track => track.readyState === 'live' && !track.muted);
+    if (!live || preview.readyState < 2 || !preview.videoWidth || !preview.videoHeight) {
+      throw new Error(CAMERA_STOPPED);
+    }
+    return this.savePhoto(preview, preview.videoWidth, preview.videoHeight);
+  }
+
+  /**
+   * Take the photo with the phone's own camera app. Works without the live
+   * preview, so it is the way out when that is blocked. Call it from a tap.
+   */
+  pickPhoto() {
     return new Promise((resolve, reject) => {
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept = 'image/*;capture=camera';
+      input.accept = 'image/*';
+      input.setAttribute('capture', 'environment');
       input.style.display = 'none';
       document.body.appendChild(input);
 
-      input.onchange = async () => {
-        const file = input.files && input.files[0];
-        document.body.removeChild(input);
-
-        if (!file) {
-          reject(new Error('No photo selected'));
-          return;
-        }
-
-        this.photoData = file;
-        this.photoUrl = URL.createObjectURL(file);
-        resolve({
-          success: true,
-          photoUrl: this.photoUrl,
-          photoData: file
-        });
+      const finish = (settle, value) => {
+        input.remove();
+        settle(value);
       };
-
+      input.addEventListener('cancel', () => finish(reject, new Error('No photo was taken. कोई फोटो नहीं ली गई।')));
+      input.addEventListener('change', () => {
+        const file = input.files && input.files[0];
+        if (file) finish(resolve, this.readPhotoFile(file));
+        else finish(reject, new Error('No photo was taken. कोई फोटो नहीं ली गई।'));
+      });
       input.click();
     });
   }
 
   /**
-   * Upload photo to our own backend and get a one-time view link.
+   * Check a photo file by decoding it. Redrawing it also makes it smaller and
+   * leaves out hidden details such as the phone model.
+   */
+  async readPhotoFile(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const image = new Image();
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = () => reject(new Error(PHOTO_INVALID));
+        image.src = url;
+      });
+      return await this.savePhoto(image, image.naturalWidth, image.naturalHeight);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  /**
+   * Turn a video frame or image into a checked JPEG
+   */
+  async savePhoto(source, width, height) {
+    if (!width || !height) throw new Error(PHOTO_INVALID);
+
+    const scale = Math.min(1, MAX_PHOTO_SIDE / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+    if (this.isBlack(canvas)) throw new Error(PHOTO_BLACK);
+
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    if (!blob || !blob.size || blob.type !== 'image/jpeg') throw new Error(PHOTO_INVALID);
+
+    this.photoData = blob;
+    this.photoUrl = canvas.toDataURL('image/jpeg', 0.85);
+    this.uploadResult = null;
+    this.uploading = null;
+    return { success: true, photoUrl: this.photoUrl, photoData: blob };
+  }
+
+  /**
+   * True only if nothing at all is visible, so dark night scenes still pass
+   */
+  isBlack(canvas) {
+    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] > 24 || data[i + 1] > 24 || data[i + 2] > 24) return false;
+    }
+    return true;
+  }
+
+  // ============================================
+  // UPLOAD
+  // ============================================
+
+  /**
+   * Cloudinary settings, or null while they are missing or still placeholders
+   */
+  getCloudinaryConfig() {
+    const url = String(window.CLOUDINARY_UPLOAD_URL || '').trim();
+    const preset = String(window.CLOUDINARY_UPLOAD_PRESET || '').trim();
+    const match = url.match(CLOUDINARY_UPLOAD_PATTERN);
+    if (!match || !preset || /[<>]/.test(preset)) return null;
+    return { url, preset, cloudName: match[1] };
+  }
+
+  /**
+   * Upload the photo and get its link. The photo is kept if this fails, so it
+   * can be called again; a photo that is already uploaded is not sent twice.
+   */
+  uploadPhoto(token, patientName) {
+    if (!this.photoData) return Promise.reject(new Error('No photo data to upload'));
+    if (this.uploadResult) return Promise.resolve(this.uploadResult);
+    if (this.uploading) return this.uploading;
+
+    const config = this.getCloudinaryConfig();
+    const photo = this.photoData;
+    const uploading = (config
+      ? this.uploadPhotoToCloudinary(config)
+      : this.uploadPhotoToBackend(token, patientName)
+    ).then(result => {
+      if (this.photoData === photo) this.uploadResult = result;
+      return result;
+    }).finally(() => {
+      if (this.uploading === uploading) this.uploading = null;
+    });
+    this.uploading = uploading;
+    return uploading;
+  }
+
+  /**
+   * Send a form, giving up after a while so that the page never hangs
+   */
+  async postForm(url, formData) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS);
+    try {
+      const response = await fetch(url, { method: 'POST', body: formData, signal: controller.signal });
+      return { response, result: await response.json().catch(() => ({})) };
+    } catch (error) {
+      throw new Error('Photo upload failed. Check the internet and tap Retry; your photo is kept. फोटो अपलोड नहीं हुई। इंटरनेट जांचें और फिर कोशिश करें; आपकी फोटो सुरक्षित है।');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async uploadPhotoToCloudinary({ url, preset, cloudName }) {
+    const formData = new FormData();
+    formData.append('file', this.photoData, `emergency-${Date.now()}.jpg`);
+    formData.append('upload_preset', preset);
+
+    const { response, result } = await this.postForm(url, formData);
+    if (!response.ok) {
+      const reason = (result.error && result.error.message) || `error ${response.status}`;
+      throw new Error(`Photo upload failed: Cloudinary says "${reason}". Your photo is kept. फोटो अपलोड नहीं हुई; आपकी फोटो सुरक्षित है।`);
+    }
+    const isPhoto = (!result.resource_type || result.resource_type === 'image')
+      && (!result.format || /^(jpe?g|png|webp|avif)$/.test(result.format))
+      && result.bytes !== 0 && result.width !== 0 && result.height !== 0;
+    if (!isPhoto || !this.isCloudinaryImageUrl(result.secure_url, cloudName)) {
+      throw new Error('Photo upload failed: Cloudinary did not return a valid photo link. Your photo is kept. फोटो अपलोड नहीं हुई; आपकी फोटो सुरक्षित है।');
+    }
+    return { success: true, photoUrl: result.secure_url, secureUrl: result.secure_url };
+  }
+
+  /**
+   * Only an https link to this site's own Cloudinary account may be shared
+   */
+  isCloudinaryImageUrl(value, cloudName) {
+    try {
+      const url = new URL(value);
+      return url.protocol === 'https:' && url.host === 'res.cloudinary.com'
+        && url.pathname.startsWith(`/${cloudName}/image/upload/`);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /**
+   * Upload photo to our own backend and get a link that opens once.
    * Used when Cloudinary is not configured; needs a host with a real disk.
    */
   async uploadPhotoToBackend(token, patientName) {
@@ -130,13 +314,10 @@ class EmergencyCameraService {
     formData.append('patientName', patientName || '');
     formData.append('timestamp', new Date().toISOString());
 
-    const response = await fetch((window.API_BASE || '') + '/api/upload-photo', {
-      method: 'POST',
-      body: formData
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(`Photo upload failed: ${result.error || response.status}`);
+    const { response, result } = await this.postForm((window.API_BASE || '') + '/api/upload-photo', formData);
+    if (response.status === 503) throw new Error(CLOUDINARY_SETUP_ERROR);
+    if (!response.ok || !result.secureUrl) {
+      throw new Error(`Photo upload failed: ${result.error || `error ${response.status}`}`);
     }
     return {
       success: true,
@@ -146,49 +327,25 @@ class EmergencyCameraService {
     };
   }
 
-  /**
-   * Upload photo to Cloudinary (or our backend if unconfigured) and get its URL
-   */
-  async uploadPhoto(token, patientName) {
-    if (!this.photoData) {
-      throw new Error('No photo data to upload');
-    }
-
-    if (CLOUDINARY_UPLOAD_URL.includes('<your_cloud_name>') || CLOUDINARY_UPLOAD_PRESET.includes('<your_unsigned_upload_preset>')) {
-      return this.uploadPhotoToBackend(token, patientName);
-    }
-
-    const formData = new FormData();
-    formData.append('file', this.photoData, `emergency-${Date.now()}.jpg`);
-    formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
-
-    try {
-      const response = await fetch(CLOUDINARY_UPLOAD_URL, {
-        method: 'POST',
-        body: formData
-      });
-
-      if (!response.ok) {
-        const body = await response.text();
-        throw new Error(`Cloudinary upload failed (${response.status}): ${body}`);
-      }
-
-      const result = await response.json();
-      return {
-        success: true,
-        photoUrl: result.secure_url || result.url,
-        secureUrl: result.secure_url || result.url
-      };
-    } catch (error) {
-      throw new Error(`Photo upload failed: ${error.message}`);
-    }
-  }
+  // ============================================
+  // SHARING
+  // ============================================
 
   /**
    * Generate photo sharing message
+   * @param {Object} [details] - bloodGroup and contactNames, when known.
+   *   Phone numbers stay out: the scan page never reveals them.
    */
-  generatePhotoMessage(patientName, photoUrl, mapsUrl) {
-    return `🚨 Accident Photo Alert\n\nPhoto:\n${photoUrl}\n\n📍 Location:\n${mapsUrl}`;
+  generatePhotoMessage(patientName, photoUrl, mapsUrl, details = {}) {
+    const lines = ['🚨 EMERGENCY - Accident Photo Alert', ''];
+    if (patientName) lines.push(`Patient: ${patientName}`);
+    if (details.bloodGroup) lines.push(`Blood Group: ${details.bloodGroup}`);
+    if (details.contactNames && details.contactNames.length) {
+      lines.push(`Emergency contacts: ${details.contactNames.join(', ')}`);
+    }
+    lines.push(`Time: ${new Date().toLocaleString()}`);
+    lines.push('', 'Photo:', photoUrl, '', '📍 Location:', mapsUrl);
+    return lines.join('\n');
   }
 
   /**
@@ -222,89 +379,84 @@ class EmergencyCameraService {
   }
 
   /**
-   * Share photo to all emergency contacts
+   * Prepare the photo message for each selected contact
+   * @param {Object} [details] - See generatePhotoMessage. May also hold
+   *   location, a promise from getLocationData() that was started earlier.
    */
-  async sharePhotoToAllContacts(patientName, contacts, photoUrl, secureUrl) {
+  async sharePhotoToAllContacts(patientName, contacts, photoUrl, secureUrl, details = {}) {
     let mapsUrl = 'Location not available';
+    let hasLocation = false;
+    let locationErrorCode = null;
 
     try {
-      const locationData = await this.getLocationData();
+      // GPS has its own limit, but that does not run while the browser is
+      // still asking for permission. The photo must not wait for an answer.
+      const locationData = await Promise.race([
+        details.location || this.getLocationData(),
+        new Promise((resolve, reject) => setTimeout(() => reject(Object.assign(new Error('Location took too long'), { code: 3 })), LOCATION_WAIT_MS))
+      ]);
       mapsUrl = locationData.mapsUrl;
+      hasLocation = true;
     } catch (error) {
       console.warn('Unable to retrieve location for photo share:', error.message);
+      locationErrorCode = error.code;
     }
 
-    const message = this.generatePhotoMessage(patientName, photoUrl, mapsUrl);
-    const isOnline = navigator.onLine;
-    
-    if (isOnline) {
-      return await this.sharePhotoOnline(patientName, contacts, message, photoUrl);
-    } else {
-      return await this.sharePhotoSMS(patientName, contacts, message);
-    }
+    const message = this.generatePhotoMessage(patientName, secureUrl || photoUrl, mapsUrl, details);
+    const result = navigator.onLine
+      ? await this.sharePhotoOnline(patientName, contacts, message, photoUrl)
+      : await this.sharePhotoSMS(patientName, contacts, message);
+    return { ...result, hasLocation, locationErrorCode };
   }
 
   /**
    * Share photo via WhatsApp (online)
    */
   async sharePhotoOnline(patientName, contacts, message, photoUrl) {
-    const results = [];
-    
     if (!contacts || contacts.length === 0) {
       throw new Error('No emergency contacts selected for photo share');
     }
 
     const { ready, failed } = window.prepareWhatsAppContacts(contacts);
-    for (let i = 0; i < ready.length; i++) {
-      const contact = ready[i];
-      const whatsappUrl = `https://wa.me/${contact.number}?text=${encodeURIComponent(message)}`;
-      const opened = window.open(whatsappUrl, '_blank');
-      if (!opened) {
-        window.location.href = whatsappUrl;
-        break;
-      }
-      results.push({ contact: contact.name, method: 'WhatsApp', status: 'opened' });
-      if (i < ready.length - 1) {
+    const chats = ready.map(contact => ({
+      contact: contact.name,
+      method: 'WhatsApp',
+      status: 'ready',
+      url: `https://wa.me/${contact.number}?text=${encodeURIComponent(message)}`
+    }));
+    for (let i = 0; i < chats.length; i++) {
+      // Browsers often allow only one new window per tap. Chats that were
+      // blocked stay 'ready', so the page can offer a button for each.
+      if (!window.open(chats[i].url, '_blank')) break;
+      chats[i].status = 'opened';
+      if (i < chats.length - 1) {
         await new Promise(resolve => setTimeout(resolve, 500));
       }
     }
 
+    const opened = chats.filter(chat => chat.status === 'opened').length;
     return {
       success: true,
       method: 'WhatsApp',
-      results: results.concat(failed),
-      message: `Opened WhatsApp chat for ${results.length} selected contact(s)`
+      results: chats.concat(failed),
+      message: `Opened WhatsApp chat for ${opened} selected contact(s)`
     };
   }
 
   /**
-   * Share photo via SMS (offline)
+   * Prepare an SMS for each contact (offline). The page shows a button for each.
    */
   async sharePhotoSMS(patientName, contacts, message) {
-    const results = [];
-    
-    for (let i = 0; i < contacts.length; i++) {
-      const contact = contacts[i];
-      try {
-        const smsUrl = `sms:${contact.phone}?body=${encodeURIComponent(message)}`;
-        
-        window.open(smsUrl, '_blank');
-        results.push({ contact: contact.name, method: 'SMS', status: 'opened' });
-        
-        // Small delay between SMS
-        if (i < contacts.length - 1) {
-          await new Promise(resolve => setTimeout(resolve, 500));
-        }
-      } catch (error) {
-        results.push({ contact: contact.name, method: 'SMS', status: 'failed', error: error.message });
-      }
-    }
-    
     return {
       success: true,
-      method: 'SMS Photo Sharing',
-      results: results,
-      message: `Photo shared via SMS to ${results.filter(r => r.status === 'opened').length} contacts`
+      method: 'SMS',
+      results: contacts.map(contact => ({
+        contact: contact.name,
+        method: 'SMS',
+        status: 'ready',
+        url: `sms:${contact.phone}?body=${encodeURIComponent(message)}`
+      })),
+      message: 'Tap a contact to send the photo link by SMS'
     };
   }
 
@@ -313,33 +465,14 @@ class EmergencyCameraService {
    */
   async captureAndSharePhoto(token, patientName, contacts) {
     try {
-      // Step 1: Check camera permission
-      const permission = await this.requestCameraPermission();
-      if (!permission.success) {
-        throw new Error(`Camera permission denied: ${permission.error}`);
-      }
-
-      // Step 2: Capture photo
-      const captureResult = await this.capturePhoto();
-      if (!captureResult.success) {
-        throw new Error('Failed to capture photo');
-      }
-
-      // Step 3: Upload photo
+      await this.capturePhoto();
       const uploadResult = await this.uploadPhoto(token, patientName);
-      if (!uploadResult.success) {
-        throw new Error('Failed to upload photo');
-      }
-
-      // Step 4: Share photo
       const shareResult = await this.sharePhotoToAllContacts(
-        patientName, 
-        contacts, 
-        uploadResult.photoUrl, 
+        patientName,
+        contacts,
+        uploadResult.photoUrl,
         uploadResult.secureUrl
       );
-
-      this.isPhotoShared = true;
 
       return {
         success: true,
@@ -348,7 +481,6 @@ class EmergencyCameraService {
         viewToken: null,
         shareResult: shareResult
       };
-
     } catch (error) {
       throw new Error(`Photo capture and sharing failed: ${error.message}`);
     }
@@ -360,7 +492,8 @@ class EmergencyCameraService {
   clearPhoto() {
     this.photoData = null;
     this.photoUrl = null;
-    this.isPhotoShared = false;
+    this.uploadResult = null;
+    this.uploading = null;
   }
 }
 

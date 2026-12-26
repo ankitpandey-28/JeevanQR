@@ -1,0 +1,78 @@
+// Run from the project folder: node --test tests/privacy.test.cjs
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const storage = (values = {}) => ({
+  values,
+  getItem: key => values[key] ?? null,
+  setItem(key, value) { values[key] = value; },
+  removeItem(key) { delete values[key]; },
+  clear() { Object.keys(values).forEach(key => delete values[key]); },
+});
+
+function privacyPage({ saved = [], reply = () => ({ ok: true, json: async () => ({ deleted: true }) }) } = {}) {
+  const elements = {};
+  const page = { requests: [], localStorage: storage(saved.length ? { myQRCodes: JSON.stringify(saved) } : {}) };
+  page.el = id => (elements[id] ??= {
+    value: '', textContent: '', listeners: {}, classList: { add() {}, remove() {} },
+    addEventListener(type, run) { this.listeners[type] = run; },
+  });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../frontend/js/privacy-settings.js'), 'utf8'), {
+    window: {}, document: { getElementById: page.el }, confirm: () => true,
+    localStorage: page.localStorage, sessionStorage: storage(),
+    fetch: async (url, options) => { page.requests.push({ url, ...options }); return reply(url); },
+  });
+  page.remove = () => page.el('deleteDataBtn').listeners.click();
+  return page;
+}
+const MINE = { token: 'abc.def', manageKey: 'key1' };
+
+test('deletion is reported only after the server confirms it', async () => {
+  const page = privacyPage({ saved: [MINE] });
+  await page.remove();
+  assert.equal(page.requests[0].method, 'DELETE');
+  assert.equal(page.requests[0].url, '/api/users/abc.def');
+  assert.equal(page.requests[0].headers['X-Manage-Key'], 'key1');
+  assert.match(page.el('success').textContent, /Deleted from the server: 1/);
+  assert.deepEqual(page.localStorage.values, {});
+});
+
+test('a refused or unreachable deletion is an error and keeps the code', async () => {
+  for (const reply of [
+    () => ({ ok: false, status: 501, json: async () => ({ error: 'no permanent storage' }) }),
+    () => ({ ok: true, status: 200, json: async () => ({}) }),
+    () => { throw new Error('offline'); },
+  ]) {
+    const page = privacyPage({ saved: [MINE], reply });
+    await page.remove();
+    assert.equal(page.el('success').textContent, '');
+    assert.match(page.el('message').textContent, /Deleted 0 of 1/);
+    assert.deepEqual(JSON.parse(page.localStorage.values.myQRCodes), [MINE]);
+  }
+});
+
+test('clearing only the browser is not called a deletion', async () => {
+  const page = privacyPage();
+  await page.remove();
+  assert.equal(page.requests.length, 0);
+  assert.equal(page.el('success').textContent, '');
+  assert.match(page.el('message').textContent, /Only this browser was cleared/);
+});
+
+test('a QR from another browser can be deleted with its link and code', async () => {
+  for (const link of ['https://site.example/scan/abc.def', 'https://site.example/qr.html?token=abc.def', 'abc.def']) {
+    const page = privacyPage();
+    page.el('deleteLink').value = link;
+    page.el('deleteCode').value = 'key2';
+    await page.remove();
+    assert.equal(page.requests[0].url, '/api/users/abc.def', link);
+  }
+  const page = privacyPage();
+  page.el('deleteLink').value = 'abc.def';
+  await page.remove();
+  assert.equal(page.requests.length, 0);
+  assert.match(page.el('message').textContent, /both/);
+});

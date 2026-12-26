@@ -1,40 +1,35 @@
-from fastapi import APIRouter, Request
-from fastapi.responses import Response
+import logging
 
-from app.config import settings
-from app.database import get_user
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response
+
 from app.services.qr_service import generate_qr_png
-from app.services.token_service import decode_user_token
+from app.services.site_url import SiteUrlError, build_scan_url
+from app.services.user_lookup import find_user
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["QR Code"])
 
 @router.get('/api/qr/{token}', summary="Generate QR code", description="Generate a QR code PNG image for the given user token. The QR code encodes the public scan URL.")
 async def get_qr(token: str, request: Request):
-    # Try decode from self-contained token first, then database
-    user = decode_user_token(token)
-    if not user:
-        user = get_user(token)
-    if not user:
+    if not find_user(token):
         return Response(content='Unknown QR code', status_code=404)
     
-    # Build absolute URL for QR code
-    # Priority: SITE_URL > VERCEL_URL > request host > localhost:3000
-    protocol = request.url.scheme or 'https'
-    host = settings.SITE_URL or settings.VERCEL_URL or request.headers.get('host', 'localhost:3000')
-    
-    clean_host = host.replace('https://', '').replace('http://', '')
-    if settings.SITE_URL:
-        base_url = settings.SITE_URL if settings.SITE_URL.startswith('http') else f'https://{clean_host}'
-    elif settings.VERCEL_URL:
-        base_url = f'https://{settings.VERCEL_URL}'
-    else:
-        base_url = f'{protocol}://{clean_host}'
-    
-    public_url = f'{base_url}/scan/{token}'
-    
-    qr_buffer = generate_qr_png(public_url)
+    try:
+        public_url = build_scan_url(token, str(request.base_url))
+    except SiteUrlError as error:
+        # No QR code is better than a printed one that nobody can open
+        logger.error("Cannot create QR code: %s", error)
+        return JSONResponse(content={'error': 'QR codes are unavailable because the permanent address of this site (SITE_URL) is not set up correctly. QR कोड अभी उपलब्ध नहीं है।'}, status_code=503)
+
+    try:
+        qr_buffer = generate_qr_png(public_url)
+    except ValueError:  # More than the largest QR code can hold
+        return JSONResponse(content={'error': 'Too many details for one QR code. एक QR कोड के लिए जानकारी ज़्यादा है।'}, status_code=400)
     return Response(
         content=qr_buffer,
         media_type='image/png',
-        headers={'Cache-Control': 'public, max-age=31536000'}
+        # Not cached: the address inside changes if SITE_URL does
+        headers={'Cache-Control': 'no-store'}
     )
