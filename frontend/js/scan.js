@@ -102,6 +102,8 @@
   let currentPhotoUpload = null;
   let photoLocation = null;
   let currentLocationData = null;
+  let rememberedPhoto = null;
+  let loadRetries = 3;
 
   // ============================================
   // API FUNCTIONS
@@ -114,6 +116,7 @@
    * Load public user data from API
    */
   async function loadPublicData() {
+    if (patientData) return; // An earlier try has worked in the meantime
     try {
       const res = await fetch(API_BASE + '/api/users/' + encodeURIComponent(token) + '/public');
       
@@ -177,6 +180,8 @@
         + 'In an emergency call 112 now. आपातकाल में अभी 112 पर कॉल करें।';
       loadErrorEl.classList.remove('hidden');
       locationBtn.disabled = true;
+      // The database may only be waking up, so try again without being asked
+      if (!err.invalid && loadRetries-- > 0) setTimeout(loadPublicData, 3000);
     }
   }
 
@@ -412,6 +417,20 @@
   }
 
   /**
+   * Tell the server which photo belongs to this QR, so that it is deleted with
+   * it. Sharing never waits for this.
+   */
+  function rememberPhoto(record) {
+    if (!record || record === rememberedPhoto) return;
+    rememberedPhoto = record;
+    fetch(API_BASE + '/api/users/' + encodeURIComponent(token) + '/photos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(record)
+    }).catch(() => {});
+  }
+
+  /**
    * Upload the captured photo. If it fails the photo stays, with a Retry button.
    */
   async function uploadCurrentPhoto() {
@@ -420,6 +439,7 @@
     cameraStatus.textContent = 'Uploading photo... फोटो अपलोड हो रहा है...';
     try {
       const uploadResult = await cameraService.uploadPhoto(token, patientData.fullName);
+      rememberPhoto(uploadResult.record);
       if (cameraService.photoData !== photo) return; // A newer photo replaced this one
 
       currentPhotoUpload = uploadResult;

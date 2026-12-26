@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
+from app import storage
 from app.config import settings
 from app.database import save_user
 from app.schemas.registration import RegisterRequest
@@ -65,6 +66,10 @@ async def register(request: RegisterRequest):
         'createdAt': datetime.now(timezone.utc).isoformat()
     }
     
+    if settings.uses_postgres:
+        token, manage_key = await storage.create(user)
+        return _answer(token, manage_key)
+
     token = encode_user_token(user)
     if len(token) > MAX_TOKEN_LENGTH:
         return JSONResponse(content={'error': TOO_LONG}, status_code=400)
@@ -77,4 +82,8 @@ async def register(request: RegisterRequest):
     if not save_user(token, user):
         manage_key = None  # It would stop working at the next restart
     
+    return _answer(token, manage_key)
+
+
+def _answer(token: str, manage_key: str | None) -> dict:
     return {'token': token, 'publicUrl': f'/scan/{token}', 'qrImageUrl': f'/api/qr/{token}', 'manageKey': manage_key}

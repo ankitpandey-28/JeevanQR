@@ -1,9 +1,9 @@
 from fastapi import APIRouter
 
-from app.database import get_stats as db_get_stats
+from app import storage
 
 router = APIRouter(tags=["Statistics"])
 
 @router.get('/api/stats', summary="Get statistics", description="Get database statistics including total users, accident logs, photos, and last update timestamp.")
 async def stats():
-    return db_get_stats()
+    return await storage.get_stats()

@@ -3,7 +3,8 @@
   "git": {
     "deploymentEnabled": {
       "main": false,
-      "jeevanqr-security-and-bug-fixes": false
+      "jeevanqr-security-and-bug-fixes": false,
+      "postgresql-integration": false
     }
   },
   "builds": [

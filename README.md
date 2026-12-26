@@ -71,6 +71,7 @@ Tests use a temporary folder and never touch `database/` or `uploads/`.
 ## 📚 More
 
 - [Deployment, environment variables and Cloudinary](docs/DEPLOYMENT.md)
+- [PostgreSQL setup](docs/POSTGRESQL_SETUP.md), [database design](docs/DATABASE_ARCHITECTURE.md) and [moving the JSON data](docs/DATA_MIGRATION.md)
 - [Security, privacy and known limits](docs/SECURITY.md)
 - [Mobile testing checklist](docs/MOBILE_TESTING.md)
 - [Test report](docs/TEST_REPORT.md)

@@ -48,6 +48,14 @@ class LocationRequest(BaseModel):
         return value
 
 
+class PhotoRecord(BaseModel):
+    """What Cloudinary answered to an upload, so that the photo can be deleted later."""
+
+    publicId: str = Field(min_length=1, max_length=255)
+    version: int = Field(ge=0)
+    signature: str = Field(min_length=40, max_length=64)
+
+
 class LocationResponse(BaseModel):
     """Response body for POST /api/users/{token}/location."""
     ok: bool

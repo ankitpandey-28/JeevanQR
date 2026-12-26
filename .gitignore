@@ -8,6 +8,9 @@ database/revoked.json
 database/*.damaged-*
 database/*.tmp
 
+# Copies of the JSON files made before an import (contain user data)
+backups/
+
 # Environment
 .env
 .env.local

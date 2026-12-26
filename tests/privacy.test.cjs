@@ -76,3 +76,11 @@ test('a QR from another browser can be deleted with its link and code', async ()
   assert.equal(page.requests.length, 0);
   assert.match(page.el('message').textContent, /both/);
 });
+
+test('photos that could not be deleted are reported, and the code is kept to try again', async () => {
+  const page = privacyPage({ saved: [MINE], reply: () => ({ ok: true, json: async () => ({ deleted: true, photosPending: 2 }) }) });
+  await page.remove();
+  assert.equal(page.el('success').textContent, '');
+  assert.match(page.el('message').textContent, /no longer works, but some photos could not be deleted yet/);
+  assert.deepEqual(JSON.parse(page.localStorage.values.myQRCodes), [MINE]);
+});

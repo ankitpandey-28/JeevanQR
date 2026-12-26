@@ -34,6 +34,7 @@ phone works. Fill this in on real phones; until then every row is **NOT VERIFIED
 | 16 | Ignore the location question, then share | WhatsApp buttons appear within about 12 seconds | | |
 | 17 | Print QR codes with 1, 3, 6 and 10 contacts at sticker size and scan each | All open. Note the largest number that scans easily | | |
 | 18 | Tap Take Accident Photo, then Cancel while the browser is still asking | Camera stays off and the button comes back | | |
+| 19 | With PostgreSQL and the Cloudinary secret: take a photo of a wall from a test QR, then delete that QR | Scan says deleted, and the photo is gone from the Media Library | | |
 
 Tested by / date / phone model / browser version:
 

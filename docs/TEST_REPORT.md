@@ -6,8 +6,8 @@
 
 | Check | Result |
 |---|---|
-| Python: `python -m pytest -q` | PASS, 189 of 189, also with QR signing turned on |
-| JavaScript: `node --test tests/*.cjs` | PASS, 50 of 50 |
+| Python: `python -m pytest -q` | PASS, 251 of 251 with a real PostgreSQL 17 on this computer. Without one, 189 run and the PostgreSQL file is skipped |
+| JavaScript: `node --test tests/*.cjs` | PASS, 54 of 54 |
 | Browser: create a QR, scan, open camera, delete, scan again (Edge, stand-in camera) | PASS |
 | All pages at 320 px width, also with a 60-letter name | PASS |
 | Real `database/` and `uploads/` unchanged by the tests | PASS |
@@ -18,6 +18,8 @@ These use a stand-in camera, uploads, GPS and WhatsApp windows. They check the l
 
 | Check | Result |
 |---|---|
+| Neon, its pooled address, and the delay after sleep | **NOT VERIFIED**: no Neon database yet |
+| Deleting a real photo from Cloudinary | **NOT VERIFIED**: needs the API secret; tests use a stand-in |
 | Real upload of one 64x48 test JPG with preset `jeevanqr_unsigned` | PASS, `node scripts/check-cloudinary.cjs` |
 | `secure_url` is `https`, on `res.cloudinary.com/dxnr97voo/image/upload/` | PASS |
 | The link opens | PASS, HTTP 200, `image/jpeg`, a readable 64x48 JPEG |
@@ -41,10 +43,13 @@ These use a stand-in camera, uploads, GPS and WhatsApp windows. They check the l
 
 Use [MOBILE_TESTING.md](MOBILE_TESTING.md) and update this table with what really happened.
 
-## QR density
+## QR density (older kind)
+
+QR codes made with PostgreSQL are always small, whatever the number of contacts. This is about the older kind.
 
 More contacts make a denser QR. In simulated phone photos, OpenCV's basic decoder read 18 of 18 with 1 contact,
 14 of 18 with 3, 13 of 18 with 6, 4 of 18 with 10 and 1 of 18 with 18. Phone cameras usually read better than this
 decoder, so this shows the trend, not the limit. Test the real sticker size, and prefer 1 to 3 contacts until then.
 
-FAIL: deletion and QR switch-off on Vercel, which has no permanent storage. See [SECURITY.md](SECURITY.md).
+NOT VERIFIED: deletion on Vercel. It works in tests with separate server processes sharing one PostgreSQL; without
+`DATABASE_URL` Vercel still cannot delete. See [SECURITY.md](SECURITY.md).

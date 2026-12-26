@@ -28,7 +28,7 @@ function element() {
 
 // Run the real scan page scripts against a minimal page
 async function scanPage(options = {}) {
-  const page = { uploads: [], opened: [], streams: [], pixel: 200, online: true, windows: Infinity, gps: true, preset: 'test_preset', ...options };
+  const page = { records: [], uploads: [], opened: [], streams: [], pixel: 200, online: true, windows: Infinity, gps: true, preset: 'test_preset', ...options };
   page.reply ??= () => ({ ok: true, status: 200, json: async () => ({ secure_url: PHOTO_URL, resource_type: 'image' }) });
   const elements = {};
   const events = {};
@@ -77,6 +77,7 @@ async function scanPage(options = {}) {
     window, navigator, document, atob, URL, AbortController, clearTimeout,
     FormData: class { constructor() { this.fields = {}; } append(name, value) { this.fields[name] = value; } },
     fetch: async (url, request) => {
+      if (String(url).endsWith('/photos')) { page.records.push({ url, body: JSON.parse(request.body) }); throw new Error('offline'); }
       if (request) { page.uploads.push({ url, fields: request.body.fields }); return page.reply(page.uploads.length); }
       if (page.details) return page.details();
       return {
@@ -89,7 +90,7 @@ async function scanPage(options = {}) {
       };
     },
     console: { log() {}, warn() {}, error() {} },
-    setTimeout: (run, ms) => { if (ms < 1000 || (ms >= 12000 && ms <= 30000 && page.gps === 'waiting')) setImmediate(run); }, // never fires the upload timeout
+    setTimeout: (run, ms) => { if (ms < 1000 || (ms === 3000 && page.retry) || (ms >= 12000 && ms <= 30000 && page.gps === 'waiting')) setImmediate(run); }, // never fires the upload timeout
   });
   for (const file of ['whatsapp', 'emergency-camera', 'location-sharing', 'scan']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend/js', `${file}.js`), 'utf8'), context);
@@ -367,4 +368,38 @@ test('long names wrap and buttons are big enough to tap', () => {
   const css = fs.readFileSync(path.join(__dirname, '../frontend/css/styles.css'), 'utf8');
   assert.match(css, /body\s*{[^}]*overflow-wrap: anywhere/);
   assert.match(css, /\.btn-secondary\s*{[^}]*min-height: 44px/);
+});
+
+test('the server is told which photo belongs to the QR, and sharing does not wait for it', async () => {
+  const answer = { secure_url: PHOTO_URL, resource_type: 'image', public_id: 'jeevanqr/a', version: 5, signature: 'f'.repeat(40) };
+  const page = await scanPage({ reply: () => ({ ok: true, status: 200, json: async () => answer }) });
+  await page.open();
+  await page.capture();
+  assert.equal(page.records.length, 1);
+  assert.equal(page.records[0].url, '/api/users/token/photos');
+  assert.deepEqual(page.records[0].body, { publicId: 'jeevanqr/a', version: 5, signature: 'f'.repeat(40) });
+  assert.match(page.status(), /ready to share/); // although the record could not be sent
+});
+
+test('an upload answer without a signature is still shared', async () => {
+  const page = await scanPage();
+  await page.open();
+  await page.capture();
+  assert.equal(page.records.length, 0);
+  assert.match(page.status(), /ready to share/);
+});
+
+test('a database that is waking up is tried again, but not for ever', async () => {
+  let tries = 0;
+  const down = { ok: false, status: 503, json: async () => ({ error: 'waking up' }) };
+  const page = await scanPage({ retry: true, details: () => { tries += 1; if (tries === 3) page.details = null; return down; } });
+  for (let i = 0; i < 10; i += 1) await flush();
+  assert.equal(page.el('personName').textContent, 'Ravi');
+  assert.equal(page.hidden('loadError'), true);
+
+  tries = 0;
+  const dead = await scanPage({ retry: true, details: () => { tries += 1; return down; } });
+  for (let i = 0; i < 20; i += 1) await flush();
+  assert.equal(tries, 4);
+  assert.match(dead.el('loadError').textContent, /112/);
 });

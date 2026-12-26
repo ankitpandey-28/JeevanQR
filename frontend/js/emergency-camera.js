@@ -287,7 +287,13 @@ class EmergencyCameraService {
     if (!isPhoto || !this.isCloudinaryImageUrl(result.secure_url, cloudName)) {
       throw new Error('Photo upload failed: Cloudinary did not return a valid photo link. Your photo is kept. फोटो अपलोड नहीं हुई; आपकी फोटो सुरक्षित है।');
     }
-    return { success: true, photoUrl: result.secure_url, secureUrl: result.secure_url };
+    return {
+      success: true,
+      photoUrl: result.secure_url,
+      secureUrl: result.secure_url,
+      // Lets the server delete the photo when the owner deletes the QR
+      record: result.signature && { publicId: result.public_id, version: result.version, signature: result.signature }
+    };
   }
 
   /**

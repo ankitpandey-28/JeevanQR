@@ -5,7 +5,10 @@
 | Name | Needed | Meaning |
 |---|---|---|
 | `SITE_URL` | On a public server; recommended on Vercel | Permanent `https://` address put in every QR. If it is not set, Vercel's permanent address for the project is used (its shortest custom domain, or else `vercel.app`). Elsewhere QR codes are not made without it |
-| `TOKEN_SECRET` | Strongly recommended | Signs QR codes. Changing or losing it breaks every QR signed with it: keep a safe copy |
+| `DATABASE_URL` | On Vercel and any public site | PostgreSQL address. See [POSTGRESQL_SETUP.md](POSTGRESQL_SETUP.md) |
+| `DATABASE_URL_UNPOOLED` | On Neon | Direct address, for schema changes only |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | To delete photos | Server only, never in the frontend |
+| `TOKEN_SECRET` | If old QR codes were signed with it, or without a database | Signs the older kind of QR. Changing or losing it breaks every QR signed with it: keep a safe copy |
 | `ALLOW_UNSIGNED_TOKENS` | If QR codes were printed before signing | `true` keeps them working, and accepts forged ones too. See [SECURITY.md](SECURITY.md) |
 | `ALLOWED_ORIGIN` | Optional | The one other site that may call the API |
 | `RATE_LIMIT_PER_MINUTE` | Optional | Writes per address and action, default 20, `0` turns it off |
@@ -28,6 +31,7 @@ Make a secret with `python -c "import secrets; print(secrets.token_hex(32))"`. N
 vercel login
 vercel link
 vercel env add SITE_URL preview
+vercel env add DATABASE_URL preview             # a separate Neon branch, not the real data
 vercel env add TOKEN_SECRET preview
 vercel env add ALLOW_UNSIGNED_TOKENS preview   # true if QR codes are already printed
 vercel
@@ -41,7 +45,10 @@ Work through [MOBILE_TESTING.md](MOBILE_TESTING.md) on the preview. Then add the
 `production`, remove `"main": false` from `vercel.json` to turn automatic deployment back on, and push, or run
 `vercel --prod`.
 
-On Vercel nothing is stored permanently: no location reports, no photos outside Cloudinary, and no deletion.
+Create the tables **before** deploying: `python -m alembic upgrade head`. Automatic deployment of `main` is off in
+`vercel.json`.
+
+Without `DATABASE_URL` nothing is stored on Vercel: no location reports and no deletion.
 
 ## A server with a disk
 
