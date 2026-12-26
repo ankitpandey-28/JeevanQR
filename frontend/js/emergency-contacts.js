@@ -38,6 +38,7 @@
    * @returns {boolean}
    */
   function isValidIndianPhone(phone) {
+    if (!/^[0-9+()\-\s]+$/.test(phone)) return false;
     const cleaned = phone.replace(/\D/g, '');
     // Allow 3-digit helpline numbers (like 112, 108) or regular phone numbers (10-13 digits)
     return (cleaned.length === 3) || (cleaned.length >= 10 && cleaned.length <= 13);

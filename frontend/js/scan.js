@@ -32,6 +32,22 @@
     }
   }
 
+  /**
+   * Build a call button. Names come from the QR token, which is untrusted,
+   * so they are only ever inserted as text, never as HTML.
+   */
+  function createCallButton(className, lines, onClick) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    lines.forEach((line, index) => {
+      if (index > 0) button.appendChild(document.createElement('br'));
+      button.appendChild(document.createTextNode(line));
+    });
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
   // ============================================
   // DOM ELEMENTS
   // ============================================
@@ -116,15 +132,14 @@
 
       // Display emergency contacts
       emergencyContactsListEl.innerHTML = '';
-      data.emergencyContacts.forEach((contact, index) => {
+      data.emergencyContacts.forEach((contact) => {
         const contactDiv = document.createElement('div');
         contactDiv.className = 'contact-item';
-        contactDiv.innerHTML = `
-          <button class="btn-large btn-call" onclick="callContact('${contact.phoneEncoded}')">
-            📞 Call ${contact.name}<br />
-            📞 ${contact.name} को कॉल करें
-          </button>
-        `;
+        contactDiv.appendChild(createCallButton(
+          'btn-large btn-call',
+          [`📞 Call ${contact.name}`, `📞 ${contact.name} को कॉल करें`],
+          () => callContact(contact.phoneEncoded)
+        ));
         emergencyContactsListEl.appendChild(contactDiv);
       });
 
@@ -133,12 +148,11 @@
       data.governmentHelplines.forEach((helpline) => {
         const helplineDiv = document.createElement('div');
         helplineDiv.className = 'helpline-item';
-        helplineDiv.innerHTML = `
-          <button class="btn-large btn-helpline" onclick="window.location.href='tel:${helpline.number}'">
-            🚨 Call ${helpline.name}<br />
-            🚨 ${helpline.name}: ${helpline.number}
-          </button>
-        `;
+        helplineDiv.appendChild(createCallButton(
+          'btn-large btn-helpline',
+          [`🚨 Call ${helpline.name}`, `🚨 ${helpline.name}: ${helpline.number}`],
+          () => { window.location.href = 'tel:' + encodeURIComponent(helpline.number); }
+        ));
         governmentHelplinesListEl.appendChild(helplineDiv);
       });
 
@@ -176,7 +190,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ latitude, longitude, mapsUrl })
-      });
+      }).catch(() => {}); // Offline: this is non-critical logging
     } catch (e) {
       // Ignore errors - this is non-critical logging
     }
@@ -197,10 +211,11 @@
       const row = document.createElement('label');
       row.className = 'contact-item contact-checkbox';
       row.style = 'display:block; margin-bottom:8px; cursor:pointer;';
-      row.innerHTML = `
-        <input type="checkbox" value="${index}" style="margin-right:8px;" />
-        ${contact.name}
-      `;
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.value = String(index);
+      checkbox.style.marginRight = '8px';
+      row.append(checkbox, contact.name);
       listEl.appendChild(row);
     });
   }
@@ -218,6 +233,66 @@
       }
     });
     return selected;
+  }
+
+  /**
+   * List contacts that could not be messaged. Names are untrusted, so text only.
+   */
+  function showFailedContacts(containerEl, results) {
+    (results || []).filter((result) => result.status === 'failed').forEach((result) => {
+      const row = document.createElement('div');
+      row.className = 'result-item';
+      row.textContent = `❌ ${result.contact}: ${result.error}`;
+      containerEl.appendChild(row);
+    });
+  }
+
+  // Opening WhatsApp or SMS never proves that a message was sent, so no
+  // message here may say that it was.
+  const NOT_SENT = 'WhatsApp opened; message not yet sent. WhatsApp खुल गया है; संदेश अभी नहीं भेजा गया है।';
+  const PICK_AND_SEND = 'Select a contact and press Send yourself. संपर्क चुनें और खुद Send दबाएं।';
+  const PRESS_SEND = 'Press Send yourself in each chat. हर चैट में खुद Send दबाएं।';
+  const TAP_TO_OPEN = 'WhatsApp did not open. Tap a button below, then press Send yourself. WhatsApp नहीं खुला। नीचे बटन दबाएं, फिर खुद Send दबाएं।';
+  const TAP_FOR_SMS = 'Offline: tap a contact to send SMS. ऑफ़लाइन: SMS भेजने के लिए संपर्क पर टैप करें।';
+
+  function showLocationUnavailable(error) {
+    locationStatus.textContent = `❌ Location unavailable. लोकेशन उपलब्ध नहीं है। ${error.message} `
+      + 'You can still call the contacts above. आप ऊपर दिए संपर्कों को कॉल कर सकते हैं।';
+  }
+
+  /**
+   * Show a button for each contact, reusing the location already captured.
+   * One tap opens one chat, so a blocked window never loses the other contacts.
+   */
+  function showShareResults(result) {
+    const addButton = (lines, onClick) => {
+      const button = createCallButton('btn-large btn-secondary', lines, onClick);
+      button.style.marginBottom = '8px';
+      resultsList.appendChild(button);
+    };
+    const openWhatsApp = (url, nextStep) => {
+      if (!window.open(url, '_blank')) window.location.href = url;
+      locationStatus.textContent = `📤 ${NOT_SENT} ${nextStep}`;
+    };
+
+    resultsList.innerHTML = '';
+    sharingResults.classList.remove('hidden');
+    if (result.method === 'SMS') {
+      result.links.forEach((link) => {
+        addButton([`Send SMS to ${link.name}`, `${link.name} को SMS भेजें`], () => { window.location.href = link.smsUrl; });
+      });
+      return;
+    }
+    if (result.pickerUrl && !result.opened) {
+      addButton(['💬 Open WhatsApp', '💬 WhatsApp खोलें'], () => openWhatsApp(result.pickerUrl, PICK_AND_SEND));
+    }
+    result.results.filter((chat) => chat.url).forEach((chat) => {
+      addButton(
+        [`💬 Open WhatsApp for ${chat.contact}`, `💬 ${chat.contact} के लिए WhatsApp खोलें`],
+        () => openWhatsApp(chat.url, PRESS_SEND)
+      );
+    });
+    showFailedContacts(resultsList, result.results);
   }
 
   function hidePhotoShareDashboard() {
@@ -316,7 +391,7 @@
       photoStatus.innerHTML = `
         ✅ Photo uploaded successfully.<br>
         📤 Ready to share with emergency contacts.<br>
-        ⚠️ One-time access only
+        ${uploadResult.oneTime ? '⚠️ One-time access only' : '⚠️ Anyone with the link can open this photo'}
       `;
       photoShareActions.classList.remove('hidden');
       cameraStatus.textContent = 'Photo is ready to share. Tap the button below.';
@@ -398,6 +473,7 @@
       );
 
       photoStatus.innerHTML = `✅ Photo share opened.<br>${shareResult.message}`;
+      showFailedContacts(photoStatus, shareResult.results);
       currentPhotoUpload = null;
       hidePhotoShareDashboard();
     } catch (error) {
@@ -439,10 +515,10 @@
 
       renderContactSelection(locationContactList, patientData.emergencyContacts);
       locationShareDashboard.classList.remove('hidden');
-      locationStatus.textContent = 'Select contacts and tap Share Location.';
+      locationStatus.textContent = 'Location captured. Select contacts and tap Share Location. लोकेशन मिल गई। संपर्क चुनें और Share Location दबाएं।';
     } catch (error) {
       console.error('Manual location error:', error);
-      locationStatus.textContent = `❌ Unable to get location: ${error.message}`;
+      showLocationUnavailable(error);
     }
   }
 
@@ -464,23 +540,11 @@
       const isOnline = locationService.checkConnectivity();
       if (isOnline) {
         const result = await locationService.shareLocationOnline(patientData.fullName, selectedContacts);
-        sharingResults.classList.remove('hidden');
-        resultsList.innerHTML = `<div class="result-item">✅ ${result.message}</div>`;
-        locationStatus.textContent = 'WhatsApp opened. Select contact inside WhatsApp.';
+        showShareResults(result);
+        locationStatus.textContent = result.opened ? `📤 ${NOT_SENT} ${PRESS_SEND}` : `📍 ${TAP_TO_OPEN}`;
       } else {
-        const result = locationService.shareLocationViaSMS(patientData.fullName, selectedContacts);
-        sharingResults.classList.remove('hidden');
-        resultsList.innerHTML = '';
-        result.links.forEach(link => {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'btn-large btn-secondary';
-          btn.style.marginBottom = '8px';
-          btn.textContent = `Send SMS to ${link.name}`;
-          btn.onclick = () => window.location.href = link.smsUrl;
-          resultsList.appendChild(btn);
-        });
-        locationStatus.textContent = 'Offline: tap a contact to send SMS.';
+        showShareResults(locationService.shareLocationViaSMS(patientData.fullName, selectedContacts));
+        locationStatus.textContent = TAP_FOR_SMS;
       }
 
       hideLocationShareDashboard();
@@ -534,84 +598,44 @@
     sharingResults.classList.add('hidden');
     locationBox.classList.add('hidden');
 
+    // One GPS request per tap: everything below reuses this location
+    locationBtn.disabled = true;
+    sharingProgress.classList.remove('hidden');
+    progressStatus.textContent = '📍 Acquiring GPS coordinates...';
+    let location;
     try {
-      // Show progress
-      sharingProgress.classList.remove('hidden');
-      progressStatus.textContent = '📍 Acquiring GPS coordinates...';
-
-      const location = await locationService.getCurrentLocation();
-      const formattedLocation = locationService.getFormattedLocation();
-      
-      locationBox.innerHTML = `
-        <strong>📍 Location Found:</strong><br>
-        Coordinates: ${formattedLocation.coordinates}<br>
-        Accuracy: ${formattedLocation.accuracy}<br>
-        Time: ${formattedLocation.time}
-      `;
-      locationBox.classList.remove('hidden');
-      
-      progressStatus.textContent = '📤 Sharing location to all emergency contacts...';
-
-      // Auto-share to all contacts
-      const result = await locationService.shareLocation(
-        patientData.fullName, 
-        patientData.emergencyContacts,
-        'auto'
-      );
-      
-      // Hide progress, show results
-      sharingProgress.classList.add('hidden');
-      sharingResults.classList.remove('hidden');
-      
-      // Display results
-      resultsList.innerHTML = '';
-      if (result.results) {
-        result.results.forEach(contactResult => {
-          const statusIcon = contactResult.status === 'opened' ? '✅' : '❌';
-          const resultDiv = document.createElement('div');
-          resultDiv.className = 'result-item';
-          resultDiv.innerHTML = `
-            ${statusIcon} ${contactResult.name} - ${contactResult.method}
-            ${contactResult.error ? `<br><small>Error: ${contactResult.error}</small>` : ''}
-          `;
-          resultsList.appendChild(resultDiv);
-        });
-      } else {
-        const resultDiv = document.createElement('div');
-        resultDiv.className = 'result-item';
-        resultDiv.innerHTML = `✅ ${result.message}`;
-        resultsList.appendChild(resultDiv);
-      }
-      
-      locationStatus.textContent = `✅ Location shared successfully! / स्थान सफलतापूर्वक साझा किया गया!`;
-
-      // Log to backend
-      logLocationToBackend(location.latitude, location.longitude, location.mapsUrl);
-
+      location = await locationService.getCurrentLocation();
     } catch (error) {
       console.error('Location error:', error);
+      showLocationUnavailable(error);
+      return;
+    } finally {
       sharingProgress.classList.add('hidden');
-      locationStatus.textContent = `❌ Could not share location: ${error.message}`;
+      locationBtn.disabled = false;
     }
-  }
 
-  /**
-   * Handle online sharing
-   */
-  async function handleShareOnline() {
-    if (!locationService || !patientData) return;
+    const formattedLocation = locationService.getFormattedLocation();
+    locationBox.innerHTML = `
+      <strong>📍 Location Found:</strong><br>
+      Coordinates: ${formattedLocation.coordinates}<br>
+      Accuracy: ${formattedLocation.accuracy}<br>
+      Time: ${formattedLocation.time}
+    `;
+    locationBox.classList.remove('hidden');
+    logLocationToBackend(location.latitude, location.longitude, location.mapsUrl);
 
     try {
-      const result = await locationService.shareLocationOnline(
-        patientData.fullName, 
-        patientData.emergencyContacts
-      );
-      
-      alert(`Location shared successfully via ${result.method}! / स्थान सफलतापूर्वक साझा किया गया!`);
-      
+      const contacts = patientData.emergencyContacts.map((contact) => (
+        { name: contact.name, phone: decodeContact(contact.phoneEncoded) }
+      ));
+      const result = locationService.autoShareToAllContacts(patientData.fullName, contacts);
+      showShareResults(result);
+      const nextStep = result.method === 'SMS' ? TAP_FOR_SMS
+        : result.opened ? `${NOT_SENT} ${PICK_AND_SEND}` : TAP_TO_OPEN;
+      locationStatus.textContent = `📍 Location captured. लोकेशन मिल गई। ${nextStep}`;
     } catch (error) {
-      console.error('Online sharing error:', error);
-      alert(`Online sharing failed: ${error.message}\nऑनलाइन साझाकरण विफल: ${error.message}`);
+      console.error('Location share error:', error);
+      locationStatus.textContent = `📍 Location captured. लोकेशन मिल गई। ❌ Share failed: ${error.message}`;
     }
   }
 
@@ -632,10 +656,7 @@
       result.links.forEach(link => {
         const smsBtn = document.createElement('button');
         smsBtn.className = 'btn-large btn-secondary';
-        smsBtn.innerHTML = `
-          📱 Send SMS to ${link.name}<br>
-          📱 ${link.name} को SMS भेजें
-        `;
+        smsBtn.textContent = `📱 Send SMS to ${link.name} / ${link.name} को SMS भेजें`;
         smsBtn.onclick = () => window.location.href = link.smsUrl;
         smsLinks.appendChild(smsBtn);
       });
@@ -646,27 +667,6 @@
     } catch (error) {
       console.error('SMS sharing error:', error);
       alert(`SMS sharing failed: ${error.message}\nSMS साझाकरण विफल: ${error.message}`);
-    }
-  }
-
-  /**
-   * Handle share location button click (legacy)
-   */
-  async function handleShareLocation() {
-    if (!locationService || !patientData) return;
-
-    try {
-      const result = await locationService.shareLocation(
-        patientData.fullName, 
-        patientData.emergencyContacts,
-        'auto'
-      );
-      
-      alert(`Location shared via ${result.method}! / स्थान साझा किया गया!`);
-      
-    } catch (error) {
-      console.error('Location sharing error:', error);
-      alert(`Location sharing failed: ${error.message}\nस्थान साझाकरण विफल: ${error.message}`);
     }
   }
 

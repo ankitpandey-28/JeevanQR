@@ -3,6 +3,13 @@
  * Handles location sharing via internet and SMS fallback
  */
 
+// Shown to the helper when GPS fails, by GeolocationPositionError code
+const LOCATION_ERRORS = {
+  1: 'Location permission was denied. Allow location access and try again. लोकेशन की अनुमति नहीं मिली। अनुमति दें और फिर कोशिश करें।',
+  2: 'Your position could not be found. Turn on GPS and try again. आपकी स्थिति नहीं मिली। GPS चालू करें और फिर कोशिश करें।',
+  3: 'GPS took too long. Move to an open area and try again. GPS में बहुत समय लगा। खुली जगह पर जाकर फिर कोशिश करें।'
+};
+
 class LocationSharingService {
   constructor() {
     this.isOnline = navigator.onLine;
@@ -23,7 +30,7 @@ class LocationSharingService {
   async getCurrentLocation() {
     return new Promise((resolve, reject) => {
       if (!navigator.geolocation) {
-        reject(new Error('Geolocation not supported'));
+        reject(new Error('This device does not support location. यह डिवाइस लोकेशन की सुविधा नहीं देता।'));
         return;
       }
 
@@ -41,7 +48,7 @@ class LocationSharingService {
           resolve(this.locationData);
         },
         (error) => {
-          reject(error);
+          reject(new Error(LOCATION_ERRORS[error.code] || error.message));
         },
         {
           enableHighAccuracy: true,
@@ -82,29 +89,25 @@ class LocationSharingService {
       const results = [];
 
       if (contacts && contacts.length > 0) {
-        for (let i = 0; i < contacts.length; i++) {
-          const contact = contacts[i];
-          if (!contact.phone) {
-            continue;
-          }
-          const phoneNumber = contact.phone.replace(/\D/g, '');
-          const whatsappUrl = `https://wa.me/${phoneNumber}?text=${encodeURIComponent(message)}`;
-          const opened = window.open(whatsappUrl, '_blank');
-          if (!opened) {
-            window.location.href = whatsappUrl;
-            break;
-          }
-          results.push({ contact: contact.name, method: 'WhatsApp', status: 'opened' });
-          if (i < contacts.length - 1) {
+        const { ready, failed } = window.prepareWhatsAppContacts(contacts);
+        const chats = this.whatsAppChats(ready, message);
+        for (let i = 0; i < chats.length; i++) {
+          // Browsers often allow only one new window per tap. Chats that were
+          // blocked stay 'ready', so the page can offer a button for each.
+          if (!window.open(chats[i].url, '_blank')) break;
+          chats[i].status = 'opened';
+          if (i < chats.length - 1) {
             await new Promise(resolve => setTimeout(resolve, 500));
           }
         }
 
+        const opened = chats.filter(chat => chat.status === 'opened').length;
         return {
           success: true,
           method: 'WhatsApp',
-          results: results,
-          message: `Opened WhatsApp chat for ${results.length} selected contact(s)`
+          opened: opened > 0,
+          results: chats.concat(failed),
+          message: `Opened WhatsApp chat for ${opened} selected contact(s)`
         };
       }
 
@@ -125,6 +128,18 @@ class LocationSharingService {
   }
 
   /**
+   * Describe one WhatsApp chat per contact, all with the same message
+   */
+  whatsAppChats(ready, message) {
+    return ready.map(contact => ({
+      contact: contact.name,
+      method: 'WhatsApp',
+      status: 'ready',
+      url: `https://wa.me/${contact.number}?text=${encodeURIComponent(message)}`
+    }));
+  }
+
+  /**
    * Generate SMS links for offline sharing
    */
   generateSMSLinks(patientName, contacts) {
@@ -132,7 +147,7 @@ class LocationSharingService {
       throw new Error('Location data not available');
     }
 
-    const message = this.generateLocationMessage(patientName, false); // No maps URL for SMS
+    const message = this.generateLocationMessage(patientName);
     const smsLinks = [];
 
     contacts.forEach(contact => {
@@ -173,109 +188,25 @@ class LocationSharingService {
   }
 
   /**
-   * Share location automatically to all emergency contacts
+   * Hand the captured location to WhatsApp, or to SMS when offline.
+   * Call getCurrentLocation() first: this never asks for GPS again, and
+   * nothing is sent until the helper presses Send.
    */
-  async autoShareToAllContacts(patientName, contacts) {
-    try {
-      const message = this.generateLocationMessage(patientName, true);
-      const isOnline = this.checkConnectivity();
-      
-      if (isOnline) {
-        // Online: Try to share via WhatsApp Web or other apps
-        return await this.autoShareOnline(patientName, contacts, message);
-      } else {
-        // Offline: Send SMS to all contacts automatically
-        return await this.autoShareSMS(patientName, contacts, message);
-      }
-    } catch (error) {
-      throw new Error(`Auto sharing failed: ${error.message}`);
-    }
-  }
-
-  /**
-   * Auto share via online methods using a single WhatsApp window
-   */
-  async autoShareOnline(patientName, contacts, message) {
-    const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
-    const opened = window.open(whatsappUrl, '_blank');
-    if (!opened) {
-      window.location.href = whatsappUrl;
+  autoShareToAllContacts(patientName, contacts) {
+    if (!this.checkConnectivity()) {
+      return this.shareLocationViaSMS(patientName, contacts);
     }
 
+    const message = this.generateLocationMessage(patientName);
+    const { ready, failed } = window.prepareWhatsAppContacts(contacts, false);
+    const pickerUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
     return {
       success: true,
       method: 'WhatsApp',
-      results: [
-        {
-          name: 'Emergency broadcast',
-          method: 'WhatsApp',
-          status: 'opened'
-        }
-      ],
-      message: 'Opened a single WhatsApp share window. Select the emergency contact manually.'
+      opened: !!window.open(pickerUrl, '_blank'),
+      pickerUrl: pickerUrl,
+      results: this.whatsAppChats(ready, message).concat(failed)
     };
-  }
-
-  /**
-   * Auto share via SMS to all contacts
-   */
-  async autoShareSMS(patientName, contacts, message) {
-    const results = [];
-    
-    for (let i = 0; i < contacts.length; i++) {
-      const contact = contacts[i];
-      try {
-        const contactMessage = message.replace(/🚨 EMERGENCY ALERT 🚨/, `🚨 EMERGENCY ALERT for ${patientName} 🚨`);
-        const smsUrl = `sms:${contact.phone}?body=${encodeURIComponent(contactMessage)}`;
-        
-        // Open SMS app with pre-filled message
-        window.open(smsUrl, '_blank');
-        
-        results.push({ contact: contact.name, method: 'SMS', status: 'opened' });
-        
-        // Small delay between SMS to prevent overwhelming
-        if (i < contacts.length - 1) {
-          await new Promise(resolve => setTimeout(resolve, 500));
-        }
-      } catch (error) {
-        results.push({ contact: contact.name, method: 'SMS', status: 'failed', error: error.message });
-      }
-    }
-    
-    return {
-      success: true,
-      method: 'Auto SMS',
-      results: results,
-      message: `Opened SMS for ${results.filter(r => r.status === 'opened').length} emergency contacts`
-    };
-  }
-
-  /**
-   * Comprehensive location sharing with automatic option
-   */
-  async shareLocation(patientName, contacts, preferredMethod = 'auto') {
-    try {
-      // Get current location
-      await this.getCurrentLocation();
-      
-      // Check connectivity
-      const isOnline = this.checkConnectivity();
-      
-      if (preferredMethod === 'auto') {
-        // Auto-share to all contacts
-        return await this.autoShareToAllContacts(patientName, contacts);
-      } else if (preferredMethod === 'online') {
-        if (!isOnline) {
-          throw new Error('No internet connection available');
-        }
-        return await this.autoShareOnline(patientName, contacts, this.generateLocationMessage(patientName, true));
-      } else if (preferredMethod === 'sms') {
-        return await this.autoShareSMS(patientName, contacts, this.generateLocationMessage(patientName, false));
-      }
-
-    } catch (error) {
-      throw new Error(`Location sharing failed: ${error.message}`);
-    }
   }
 
   /**

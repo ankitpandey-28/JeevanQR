@@ -120,7 +120,34 @@ class EmergencyCameraService {
   }
 
   /**
-   * Upload photo to Cloudinary and get secure URL
+   * Upload photo to our own backend and get a one-time view link.
+   * Used when Cloudinary is not configured; needs a host with a real disk.
+   */
+  async uploadPhotoToBackend(token, patientName) {
+    const formData = new FormData();
+    formData.append('photo', this.photoData, `emergency-${Date.now()}.jpg`);
+    formData.append('token', token);
+    formData.append('patientName', patientName || '');
+    formData.append('timestamp', new Date().toISOString());
+
+    const response = await fetch((window.API_BASE || '') + '/api/upload-photo', {
+      method: 'POST',
+      body: formData
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(`Photo upload failed: ${result.error || response.status}`);
+    }
+    return {
+      success: true,
+      oneTime: true,
+      photoUrl: result.secureUrl,
+      secureUrl: result.secureUrl
+    };
+  }
+
+  /**
+   * Upload photo to Cloudinary (or our backend if unconfigured) and get its URL
    */
   async uploadPhoto(token, patientName) {
     if (!this.photoData) {
@@ -128,7 +155,7 @@ class EmergencyCameraService {
     }
 
     if (CLOUDINARY_UPLOAD_URL.includes('<your_cloud_name>') || CLOUDINARY_UPLOAD_PRESET.includes('<your_unsigned_upload_preset>')) {
-      throw new Error('Cloudinary upload settings are not configured. Set CLOUDINARY_UPLOAD_URL and CLOUDINARY_UPLOAD_PRESET in /frontend/js/emergency-camera.js or /frontend/js/config.js with your free Cloudinary values.');
+      return this.uploadPhotoToBackend(token, patientName);
     }
 
     const formData = new FormData();
@@ -227,20 +254,17 @@ class EmergencyCameraService {
       throw new Error('No emergency contacts selected for photo share');
     }
 
-    for (let i = 0; i < contacts.length; i++) {
-      const contact = contacts[i];
-      if (!contact.phone) {
-        continue;
-      }
-      const phoneNumber = contact.phone.replace(/\D/g, '');
-      const whatsappUrl = `https://wa.me/${phoneNumber}?text=${encodeURIComponent(message)}`;
+    const { ready, failed } = window.prepareWhatsAppContacts(contacts);
+    for (let i = 0; i < ready.length; i++) {
+      const contact = ready[i];
+      const whatsappUrl = `https://wa.me/${contact.number}?text=${encodeURIComponent(message)}`;
       const opened = window.open(whatsappUrl, '_blank');
       if (!opened) {
         window.location.href = whatsappUrl;
         break;
       }
       results.push({ contact: contact.name, method: 'WhatsApp', status: 'opened' });
-      if (i < contacts.length - 1) {
+      if (i < ready.length - 1) {
         await new Promise(resolve => setTimeout(resolve, 500));
       }
     }
@@ -248,7 +272,7 @@ class EmergencyCameraService {
     return {
       success: true,
       method: 'WhatsApp',
-      results: results,
+      results: results.concat(failed),
       message: `Opened WhatsApp chat for ${results.length} selected contact(s)`
     };
   }

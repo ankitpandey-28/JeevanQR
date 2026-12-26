@@ -343,7 +343,7 @@ class TestPhotoViewRoute:
         view_token = upload_resp.json()["viewToken"]
 
         # First view
-        client.get(f"/photo/{view_token}")
+        client.post(f"/api/photos/{view_token}/view")
         # Second view should be 410
         resp = client.get(f"/photo/{view_token}")
         assert resp.status_code == 410

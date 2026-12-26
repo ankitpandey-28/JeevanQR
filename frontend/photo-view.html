@@ -94,7 +94,7 @@
       // Load photo information
       async function loadPhoto() {
         try {
-          const response = await fetch(`/api/photos/${viewToken}`);
+          const response = await fetch(`/api/photos/${encodeURIComponent(viewToken)}/view`, { method: 'POST' });
           if (!response.ok) {
             throw new Error('Photo not found');
           }
@@ -106,7 +106,7 @@
           
           // Set photo details
           document.getElementById('photoTime').textContent = 
-            `Captured: ${new Date(photoInfo.timestamp).toLocaleString()}`;
+            `Captured: ${new Date(photoInfo.timestamp || photoInfo.uploadedAt).toLocaleString()}`;
           
           document.getElementById('photoLocation').textContent = 
             `Patient: ${photoInfo.patientName}`;

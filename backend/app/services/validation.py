@@ -7,18 +7,31 @@ import re
 
 
 def is_valid_indian_phone(phone: str) -> bool:
-    """Validate phone number.
+    """Validate an emergency contact's phone number.
 
-    Accepts any non-empty string after trimming. This is intentionally
-    permissive to support various phone formats.
+    Accepts a 3-digit short code or a 10-13 digit number, optionally written
+    with +, spaces, hyphens or brackets. Matches the frontend check.
 
     Args:
         phone: Phone number string to validate.
 
     Returns:
-        True if the phone string is non-empty after trimming.
+        True if the number is well formed.
     """
-    return bool(phone and phone.strip())
+    digits = _digits_if_well_formed(phone)
+    return len(digits) == 3 or 10 <= len(digits) <= 13
+
+
+def is_valid_helpline_number(number: str) -> bool:
+    """Validate a helpline: 3-13 digits, so 112, 1091 and 1800 numbers all pass."""
+    return 3 <= len(_digits_if_well_formed(number)) <= 13
+
+
+def _digits_if_well_formed(phone: str) -> str:
+    """Return the digits, or an empty string if other characters are present."""
+    if not phone or not re.fullmatch(r"[0-9+()\-\s]+", phone):
+        return ""
+    return clean_phone_number(phone)
 
 
 def clean_phone_number(phone: str) -> str:

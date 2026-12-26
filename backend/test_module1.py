@@ -161,14 +161,20 @@ def test_qr_service():
 def test_validation():
     """Test 5: Phone validation and cleaning."""
     print("--- Test 5: Validation ---")
-    from app.services.validation import is_valid_indian_phone, clean_phone_number
+    from app.services.validation import clean_phone_number, is_valid_helpline_number, is_valid_indian_phone
 
-    # is_valid_indian_phone — accepts any non-empty string
+    # is_valid_indian_phone — 3 or 10-13 digits
     assert is_valid_indian_phone("9876543210") is True
     assert is_valid_indian_phone("100") is True
     assert is_valid_indian_phone("+91-98765-43210") is True
     assert is_valid_indian_phone("") is False
     assert is_valid_indian_phone("   ") is False
+    assert is_valid_indian_phone("abc") is False
+    assert is_valid_indian_phone("abc9876543210") is False
+    assert is_valid_indian_phone("12345") is False
+    assert is_valid_helpline_number("1091") is True
+    assert is_valid_helpline_number("1800-11-4000") is True
+    assert is_valid_helpline_number("abc") is False
     print("  is_valid_indian_phone: PASS")
 
     # clean_phone_number — strips non-digits

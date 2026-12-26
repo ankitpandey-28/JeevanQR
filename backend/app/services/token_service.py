@@ -12,15 +12,31 @@ Token format (compact JSON, base64url encoded, no padding):
   "g": [{"n": helplineName, "p": helplineNumber}, ...],
   "t": timestampMs
 }
+
+When TOKEN_SECRET is set, ".<signature>" (truncated HMAC-SHA256) is appended
+and tokens without a valid signature are rejected.
 """
 
 import base64
+import hashlib
+import hmac
 import json
 import logging
 import time
 from datetime import datetime, timezone
 
+from app.config import settings
+
 logger = logging.getLogger(__name__)
+
+if not settings.TOKEN_SECRET:
+    logger.warning("TOKEN_SECRET is not set: QR tokens are unsigned and can be forged")
+
+
+def _sign(payload: str) -> str:
+    """Return a 128-bit HMAC-SHA256 signature, short enough to keep QRs small."""
+    digest = hmac.new(settings.TOKEN_SECRET.encode(), payload.encode(), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest[:16]).decode().rstrip("=")
 
 
 def encode_user_token(user: dict) -> str:
@@ -42,7 +58,8 @@ def encode_user_token(user: dict) -> str:
     }
     json_str = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
     b64 = base64.urlsafe_b64encode(json_str.encode("utf-8")).decode("utf-8")
-    return b64.rstrip("=")
+    payload = b64.rstrip("=")
+    return f"{payload}.{_sign(payload)}" if settings.TOKEN_SECRET else payload
 
 
 def decode_user_token(token: str) -> dict | None:
@@ -55,6 +72,14 @@ def decode_user_token(token: str) -> dict | None:
         User data dictionary or None if decoding fails.
     """
     try:
+        token, _, signature = token.partition(".")
+        if settings.TOKEN_SECRET:
+            if signature:
+                if not hmac.compare_digest(signature.encode(), _sign(token).encode()):
+                    return None
+            elif not settings.ALLOW_UNSIGNED_TOKENS:
+                return None
+
         # Restore padding stripped during encoding
         padding_needed = 4 - (len(token) % 4)
         if padding_needed != 4:

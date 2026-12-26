@@ -6,7 +6,11 @@ from fastapi.responses import JSONResponse
 from app.database import save_user
 from app.schemas.registration import RegisterRequest
 from app.services.token_service import encode_user_token
-from app.services.validation import clean_phone_number, is_valid_indian_phone
+from app.services.validation import (
+    clean_phone_number,
+    is_valid_helpline_number,
+    is_valid_indian_phone,
+)
 
 router = APIRouter(tags=["Registration"])
 
@@ -31,7 +35,7 @@ async def register(request: RegisterRequest):
     
     # Validate each government helpline
     for helpline in request.governmentHelplines:
-        if not helpline.name or not helpline.number or not is_valid_indian_phone(helpline.number):
+        if not helpline.name or not helpline.number or not is_valid_helpline_number(helpline.number):
             return JSONResponse(content={'error': 'Invalid government helpline information. अमान्य सरकारी हेल्पलाइन जानकारी।'}, status_code=400)
     
     # Create user record

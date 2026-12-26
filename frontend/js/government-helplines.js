@@ -25,7 +25,7 @@
     { name: 'All-in-one Emergency', number: '112' },
     { name: 'Ambulance', number: '108' },
     { name: 'Fire', number: '101' },
-    { name: 'Police', number: '102' },
+    { name: 'Police', number: '100' },
     { name: 'Women Helpline', number: '1091' },
     { name: 'Road Accident Emergency', number: '1073' }
   ];
@@ -56,11 +56,10 @@
    * @returns {boolean}
    */
   function isValidIndianPhone(phone) {
-    console.log('DEBUG: phone="' + phone + '"');
-    // Temporarily accept ANY non-empty value
-    const isValid = phone && phone.trim().length > 0;
-    console.log('DEBUG: isValid=' + isValid + ' (accepting any non-empty value)');
-    return isValid;
+    if (!/^[0-9+()\-\s]+$/.test(phone)) return false;
+    // Helplines range from short codes (112, 1091) to toll-free numbers
+    const digits = phone.replace(/\D/g, '');
+    return digits.length >= 3 && digits.length <= 13;
   }
 
   /**
@@ -146,15 +145,9 @@
     const helplines = [];
     const helplineItems = helplinesList.querySelectorAll('.helpline-item');
     
-    console.log('DEBUG: Found', helplineItems.length, 'helpline items');
-    
-    helplineItems.forEach((item, index) => {
+    helplineItems.forEach((item) => {
       const nameInput = item.querySelector('.helpline-name');
       const numberInput = item.querySelector('.helpline-number');
-      
-      console.log('DEBUG: Item', index, 'nameInput:', nameInput, 'numberInput:', numberInput);
-      console.log('DEBUG: Item', index, 'name value:', nameInput ? nameInput.value : 'NULL');
-      console.log('DEBUG: Item', index, 'number value:', numberInput ? numberInput.value : 'NULL');
       
       const name = nameInput ? nameInput.value.trim() : '';
       const number = numberInput ? numberInput.value.trim() : '';
@@ -173,7 +166,6 @@
    */
   function validateHelplines() {
     const helplines = collectHelplines();
-    console.log('DEBUG: All collected helplines:', JSON.stringify(helplines, null, 2));
     
     if (helplines.length === 0) {
       showError('Please add at least one helpline. कृपया कम से कम एक हेल्पलाइन जोड़ें।');
@@ -181,15 +173,12 @@
     }
     
     for (const helpline of helplines) {
-      console.log('DEBUG: Checking helpline:', JSON.stringify(helpline));
       if (!isValidIndianPhone(helpline.number)) {
-        console.log('DEBUG: FAILED validation for:', helpline.name);
         showError(`Invalid helpline number for ${helpline.name}. कृपया सही नंबर दें।`);
         return false;
       }
     }
     
-    console.log('DEBUG: All helplines passed validation');
     return true;
   }
 

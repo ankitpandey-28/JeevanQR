@@ -278,8 +278,12 @@ class TestPhotoViewAPI:
         view_token = upload_resp.json()["viewToken"]
 
         # First view - should succeed
-        first = client.get(f"/photo/{view_token}")
+        # Loading the page alone (e.g. a chat app's link preview) must not use it up
+        assert client.get(f"/photo/{view_token}").status_code == 200
+        first = client.post(f"/api/photos/{view_token}/view")
         assert first.status_code == 200
+        assert client.get(first.json()["photoUrl"]).content == test_image
+        assert client.post(f"/api/photos/{view_token}/view").status_code == 410
 
         # Second view - should be 410 Gone
         second = client.get(f"/photo/{view_token}")
@@ -365,6 +369,7 @@ class TestEndToEndFlow:
         assert view.status_code == 200
 
         # 7. View photo (second time - should be expired)
+        client.post(f"/api/photos/{view_token}/view")
         expired = client.get(f"/photo/{view_token}")
         assert expired.status_code == 410
 

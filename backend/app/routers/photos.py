@@ -32,6 +32,10 @@ async def upload_photo(
     patientName: str = Form(default=''),
     timestamp: str = Form(default='')
 ):
+    # Serverless hosts have no durable disk, so the photo could never be viewed
+    if settings.is_serverless:
+        return JSONResponse(content={'error': 'Photo storage is not configured on this server'}, status_code=503)
+
     # Validate user exists (database only, not token-decode, matching original)
     user = get_user(token)
     if not user:
@@ -86,7 +90,7 @@ async def upload_photo(
         'message': 'Photo uploaded successfully'
     }
 
-@router.get('/photo/{view_token}', summary="View photo", description="View an uploaded photo using its one-time view token. The link expires after the first access.")
+@router.get('/photo/{view_token}', summary="View photo", description="View an uploaded photo using its one-time view token. The link expires once the photo has been opened.")
 async def view_photo(view_token: str):
     photo_info = get_photo_by_view_token(view_token)
     if not photo_info:
@@ -95,6 +99,23 @@ async def view_photo(view_token: str):
     if photo_info.get('viewed'):
         return Response(content='Photo link expired - one-time access only', status_code=410)
     
-    mark_photo_as_viewed(view_token)
-    
+    # The page itself does not use up the link: chat apps fetch it for previews.
+    # Its script calls the endpoint below, which does.
     return FileResponse(settings.FRONTEND_DIR / 'photo-view.html')
+
+
+@router.post('/api/photos/{view_token}/view', summary="Open photo once", description="Return the photo details and expire the one-time link.")
+async def open_photo(view_token: str):
+    photo_info = get_photo_by_view_token(view_token)
+    if not photo_info:
+        return JSONResponse(content={'error': 'Photo not found or expired'}, status_code=404)
+    if photo_info.get('viewed'):
+        return JSONResponse(content={'error': 'Photo link expired - one-time access only'}, status_code=410)
+
+    mark_photo_as_viewed(view_token)
+    return {
+        'photoUrl': f"/uploads/{photo_info['filename']}",
+        'patientName': photo_info.get('patientName', ''),
+        'timestamp': photo_info.get('timestamp', ''),
+        'uploadedAt': photo_info.get('uploadedAt', ''),
+    }

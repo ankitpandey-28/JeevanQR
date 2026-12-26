@@ -7,6 +7,8 @@ Environment variables:
   SITE_URL        - Full site URL for QR generation (optional)
   VERCEL_URL      - Vercel deployment URL (auto-set by Vercel)
   VERCEL          - Set by Vercel when running in serverless
+  TOKEN_SECRET    - Signs QR tokens so they cannot be forged (recommended)
+  ALLOW_UNSIGNED_TOKENS - Also accept QRs made before signing was enabled
   NODE_ENV        - Environment mode (development/production)
   HOME            - Home directory (absent in some serverless envs)
 """
@@ -26,9 +28,11 @@ class Settings(BaseSettings):
     VERCEL: str | None = None
     NODE_ENV: str = "development"
     HOME: str | None = None
+    TOKEN_SECRET: str | None = None
+    ALLOW_UNSIGNED_TOKENS: bool = False
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=Path(__file__).resolve().parent.parent / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
