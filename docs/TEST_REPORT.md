@@ -6,7 +6,7 @@
 
 | Check | Result |
 |---|---|
-| Python: `python -m pytest -q` | PASS, 184 of 184, also with QR signing turned on |
+| Python: `python -m pytest -q` | PASS, 189 of 189, also with QR signing turned on |
 | JavaScript: `node --test tests/*.cjs` | PASS, 50 of 50 |
 | Browser: create a QR, scan, open camera, delete, scan again (Edge, stand-in camera) | PASS |
 | All pages at 320 px width, also with a 60-letter name | PASS |

@@ -46,7 +46,7 @@ Configure environment variables in `.env` or your deployment environment. Key va
 
 - `PORT` — server port (default `3000`)
 - `ALLOWED_ORIGIN` — CORS origin (default `*`)
-- `SITE_URL` — permanent site address used in QR codes, such as `https://example.com`. Required on Vercel and in production; leave it empty for local development
+- `SITE_URL` — permanent site address used in QR codes, such as `https://example.com`. Required on a public server; on Vercel the permanent address of the project is used if it is not set. Leave it empty for local development
 - `VERCEL` / `VERCEL_URL` — provided by Vercel when deployed (used to detect serverless; `VERCEL_URL` is temporary and is never used in QR codes)
 - `TOKEN_SECRET` / `ALLOW_UNSIGNED_TOKENS` — QR signing, see `docs/SECURITY.md`
 - `RATE_LIMIT_PER_MINUTE` — writes per address and action (default `20`, `0` turns it off)

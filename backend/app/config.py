@@ -4,9 +4,9 @@ QR Emergency Alert System - Configuration
 Environment variables:
   PORT            - Server port (default: 3000)
   ALLOWED_ORIGIN  - CORS origin restriction (optional)
-  SITE_URL        - Permanent site address used in QR codes (required on a public site)
+  SITE_URL        - Permanent site address used in QR codes (required on a public site outside Vercel)
   VERCEL_URL      - Temporary deployment address (auto-set by Vercel, never used in QR codes)
-  VERCEL_PROJECT_PRODUCTION_URL - Permanent address (auto-set by Vercel, only used to check SITE_URL)
+  VERCEL_PROJECT_PRODUCTION_URL - Permanent address (auto-set by Vercel, used in QR codes if SITE_URL is not set)
   VERCEL_ENV      - production, preview or development (auto-set by Vercel)
   VERCEL          - Set by Vercel when running in serverless
   TOKEN_SECRET    - Signs QR tokens so they cannot be forged (recommended)

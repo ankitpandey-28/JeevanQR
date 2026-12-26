@@ -35,9 +35,13 @@ def get_site_url(request_url: str) -> str:
             development, when SITE_URL is not set.
 
     Raises:
-        SiteUrlError: If SITE_URL is unusable, or missing on a public site.
+        SiteUrlError: If SITE_URL is unusable, or missing on a public site
+            that has no permanent Vercel address either.
     """
     value = (settings.SITE_URL or "").strip()
+    if not value and settings.VERCEL is not None and settings.is_public_site:
+        # Vercel sets this to the permanent address, on previews too
+        value = (settings.VERCEL_PROJECT_PRODUCTION_URL or "").strip()
     if not value:
         if settings.is_public_site:
             raise SiteUrlError("SITE_URL is not set. Set it to the permanent address of this site.")

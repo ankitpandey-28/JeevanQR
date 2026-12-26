@@ -4,7 +4,7 @@
 
 | Name | Needed | Meaning |
 |---|---|---|
-| `SITE_URL` | On any public site | Permanent `https://` address put in every QR. QR codes are not made without it |
+| `SITE_URL` | On a public server; recommended on Vercel | Permanent `https://` address put in every QR. If it is not set, Vercel's permanent address for the project is used (its shortest custom domain, or else `vercel.app`). Elsewhere QR codes are not made without it |
 | `TOKEN_SECRET` | Strongly recommended | Signs QR codes. Changing or losing it breaks every QR signed with it: keep a safe copy |
 | `ALLOW_UNSIGNED_TOKENS` | If QR codes were printed before signing | `true` keeps them working, and accepts forged ones too. See [SECURITY.md](SECURITY.md) |
 | `ALLOWED_ORIGIN` | Optional | The one other site that may call the API |
@@ -38,7 +38,8 @@ the live site: to test the preview itself on a phone, replace the address before
 If the preview asks for a Vercel login, sign in on the phone or change Deployment Protection in the project.
 
 Work through [MOBILE_TESTING.md](MOBILE_TESTING.md) on the preview. Then add the same variables for
-`production` and run `vercel --prod`.
+`production`, remove `"main": false` from `vercel.json` to turn automatic deployment back on, and push, or run
+`vercel --prod`.
 
 On Vercel nothing is stored permanently: no location reports, no photos outside Cloudinary, and no deletion.
 

@@ -60,6 +60,21 @@ def test_missing_site_url_is_a_clear_error(monkeypatch, encoded, site_url, env):
     assert encoded == []
 
 
+@pytest.mark.parametrize("env", ["production", "preview"])
+@pytest.mark.parametrize("site_url", [None, "  "])
+def test_missing_site_url_uses_the_permanent_vercel_address(monkeypatch, encoded, env, site_url):
+    """Forgetting SITE_URL must not stop QR codes on Vercel."""
+    on_vercel(monkeypatch, site_url, VERCEL_ENV=env, VERCEL_PROJECT_PRODUCTION_URL="jeevanqr.vercel.app")
+    resp = client.get(f"/api/qr/{EXISTING_TOKEN}", headers={"host": DEPLOYMENT})
+    assert resp.status_code == 200
+    assert encoded == [f"https://jeevanqr.vercel.app/scan/{EXISTING_TOKEN}"]
+
+
+def test_site_url_wins_over_the_vercel_address(monkeypatch):
+    on_vercel(monkeypatch, SITE, VERCEL_PROJECT_PRODUCTION_URL="jeevanqr.vercel.app")
+    assert build_scan_url("abc", LOCAL) == f"{SITE}/scan/abc"
+
+
 def test_missing_site_url_in_production_outside_vercel(monkeypatch):
     configure(monkeypatch, NODE_ENV="production")
     with pytest.raises(SiteUrlError, match="not set"):
