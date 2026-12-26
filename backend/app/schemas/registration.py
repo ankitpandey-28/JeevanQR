@@ -38,3 +38,4 @@ class RegisterResponse(BaseModel):
     token: str
     publicUrl: str
     qrImageUrl: str
+    manageKey: str | None = None

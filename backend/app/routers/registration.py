@@ -1,8 +1,11 @@
+import hashlib
+import secrets
 from datetime import datetime, timezone
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
+from app.config import settings
 from app.database import save_user
 from app.schemas.registration import RegisterRequest
 from app.services.token_service import encode_user_token
@@ -14,10 +17,18 @@ from app.services.validation import (
 
 router = APIRouter(tags=["Registration"])
 
+BLOOD_GROUPS = {"A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"}
+MAX_NAME_LENGTH = 80
+MAX_ENTRIES = 20
+# Everything is stored inside the QR. Beyond this it is too dense to scan, and
+# past about 2300 characters no QR can be made at all.
+MAX_TOKEN_LENGTH = 1800
+TOO_LONG = 'Too many details for one QR code. Use fewer contacts or shorter names. एक QR कोड के लिए जानकारी ज़्यादा है। कम संपर्क या छोटे नाम रखें।'
+
 @router.post('/api/register', summary="Register a new user", description="Register a new user with emergency contacts and government helplines. Returns a self-contained token, a public scan URL, and a QR code image URL.")
 async def register(request: RegisterRequest):
     # Validate required fields
-    if not request.fullName or not request.bloodGroup:
+    if not request.fullName.strip() or not request.bloodGroup.strip():
         return JSONResponse(content={'error': 'Missing required fields. सभी जानकारी आवश्यक है।'}, status_code=400)
     
     # Validate emergency contacts (must be non-empty list)
@@ -28,14 +39,21 @@ async def register(request: RegisterRequest):
     if not request.governmentHelplines or len(request.governmentHelplines) == 0:
         return JSONResponse(content={'error': 'At least one government helpline is required. कम से कम एक सरकारी हेल्पलाइन आवश्यक है।'}, status_code=400)
     
+    if request.bloodGroup.strip().upper() not in BLOOD_GROUPS:
+        return JSONResponse(content={'error': 'Unknown blood group. अमान्य ब्लड ग्रुप।'}, status_code=400)
+
+    names = [request.fullName, *(c.name for c in request.emergencyContacts), *(h.name for h in request.governmentHelplines)]
+    if max(len(request.emergencyContacts), len(request.governmentHelplines)) > MAX_ENTRIES or max(map(len, names)) > MAX_NAME_LENGTH:
+        return JSONResponse(content={'error': TOO_LONG}, status_code=400)
+
     # Validate each emergency contact
     for contact in request.emergencyContacts:
-        if not contact.name or not contact.phone or not is_valid_indian_phone(contact.phone):
+        if not contact.name.strip() or not contact.phone or not is_valid_indian_phone(contact.phone):
             return JSONResponse(content={'error': 'Invalid emergency contact information. अमान्य आपातकालीन संपर्क जानकारी।'}, status_code=400)
     
     # Validate each government helpline
     for helpline in request.governmentHelplines:
-        if not helpline.name or not helpline.number or not is_valid_helpline_number(helpline.number):
+        if not helpline.name.strip() or not helpline.number or not is_valid_helpline_number(helpline.number):
             return JSONResponse(content={'error': 'Invalid government helpline information. अमान्य सरकारी हेल्पलाइन जानकारी।'}, status_code=400)
     
     # Create user record
@@ -48,6 +66,15 @@ async def register(request: RegisterRequest):
     }
     
     token = encode_user_token(user)
-    save_user(token, user)
+    if len(token) > MAX_TOKEN_LENGTH:
+        return JSONResponse(content={'error': TOO_LONG}, status_code=400)
+
+    # Only the owner gets this code; the QR does not contain it. Without
+    # permanent storage nothing can be deleted later, so none is given.
+    manage_key = None if settings.is_serverless else secrets.token_urlsafe(12)
+    if manage_key:
+        user['manageKeyHash'] = hashlib.sha256(manage_key.encode()).hexdigest()
+    if not save_user(token, user):
+        manage_key = None  # It would stop working at the next restart
     
-    return {'token': token, 'publicUrl': f'/scan/{token}', 'qrImageUrl': f'/api/qr/{token}'}
+    return {'token': token, 'publicUrl': f'/scan/{token}', 'qrImageUrl': f'/api/qr/{token}', 'manageKey': manage_key}

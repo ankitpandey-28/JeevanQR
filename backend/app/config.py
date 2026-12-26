@@ -4,11 +4,15 @@ QR Emergency Alert System - Configuration
 Environment variables:
   PORT            - Server port (default: 3000)
   ALLOWED_ORIGIN  - CORS origin restriction (optional)
-  SITE_URL        - Full site URL for QR generation (optional)
-  VERCEL_URL      - Vercel deployment URL (auto-set by Vercel)
+  SITE_URL        - Permanent site address used in QR codes (required on a public site)
+  VERCEL_URL      - Temporary deployment address (auto-set by Vercel, never used in QR codes)
+  VERCEL_PROJECT_PRODUCTION_URL - Permanent address (auto-set by Vercel, only used to check SITE_URL)
+  VERCEL_ENV      - production, preview or development (auto-set by Vercel)
   VERCEL          - Set by Vercel when running in serverless
   TOKEN_SECRET    - Signs QR tokens so they cannot be forged (recommended)
   ALLOW_UNSIGNED_TOKENS - Also accept QRs made before signing was enabled
+  DATA_DIR        - Folder for database/ and uploads/ (default: project root)
+  RATE_LIMIT_PER_MINUTE - Writes allowed per address, per action (0 turns it off)
   NODE_ENV        - Environment mode (development/production)
   HOME            - Home directory (absent in some serverless envs)
 """
@@ -25,11 +29,15 @@ class Settings(BaseSettings):
     ALLOWED_ORIGIN: str | None = None
     SITE_URL: str | None = None
     VERCEL_URL: str | None = None
+    VERCEL_PROJECT_PRODUCTION_URL: str | None = None
+    VERCEL_ENV: str | None = None
     VERCEL: str | None = None
     NODE_ENV: str = "development"
     HOME: str | None = None
     TOKEN_SECRET: str | None = None
     ALLOW_UNSIGNED_TOKENS: bool = False
+    DATA_DIR: str | None = None
+    RATE_LIMIT_PER_MINUTE: int = 20
 
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parent.parent / ".env",
@@ -44,11 +52,18 @@ class Settings(BaseSettings):
 
     @property
     def is_serverless(self) -> bool:
-        """Detect serverless environment (Vercel or production without HOME)."""
+        """Detect serverless environment (Vercel, or production with no HOME and no DATA_DIR)."""
         return (
             self.VERCEL is not None
-            or (self.NODE_ENV == "production" and self.HOME is None)
+            or (self.NODE_ENV == "production" and self.HOME is None and not self.DATA_DIR)
         )
+
+    @property
+    def is_public_site(self) -> bool:
+        """True on Vercel or in production, False in local development."""
+        if self.VERCEL is not None:
+            return self.VERCEL_ENV != "development"
+        return self.NODE_ENV == "production"
 
     @property
     def BASE_DIR(self) -> Path:
@@ -63,12 +78,12 @@ class Settings(BaseSettings):
     @property
     def DATABASE_DIR(self) -> Path:
         """JSON database files directory."""
-        return self.BASE_DIR / "database"
+        return Path(self.DATA_DIR or self.BASE_DIR) / "database"
 
     @property
     def UPLOADS_DIR(self) -> Path:
         """Uploaded files directory."""
-        return self.BASE_DIR / "uploads"
+        return Path(self.DATA_DIR or self.BASE_DIR) / "uploads"
 
 
 settings = Settings()

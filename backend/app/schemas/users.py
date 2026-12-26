@@ -3,7 +3,9 @@
 Pydantic models for user data retrieval and location logging.
 """
 
-from pydantic import BaseModel
+import re
+
+from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.registration import GovernmentHelpline
 
@@ -33,9 +35,17 @@ class LocationRequest(BaseModel):
     All fields are optional because the frontend sends whatever
     geolocation data is available.
     """
-    latitude: float | None = None
-    longitude: float | None = None
-    mapsUrl: str | None = None
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    mapsUrl: str | None = Field(default=None, max_length=200)
+
+    @field_validator("mapsUrl")
+    @classmethod
+    def only_google_maps(cls, value: str | None) -> str | None:
+        """Do not store links to other sites."""
+        if value and not re.match(r"https://maps\.google\.com(/|$)", value):
+            raise ValueError("mapsUrl must be a Google Maps link")
+        return value
 
 
 class LocationResponse(BaseModel):

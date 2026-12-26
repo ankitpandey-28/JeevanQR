@@ -1,5 +1,10 @@
 {
   "version": 2,
+  "git": {
+    "deploymentEnabled": {
+      "jeevanqr-security-and-bug-fixes": false
+    }
+  },
   "builds": [
     {
       "src": "backend/index.py",
@@ -11,6 +16,18 @@
     }
   ],
   "routes": [
+    {
+      "src": "/(.*)",
+      "headers": {
+        "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://api.cloudinary.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        "Permissions-Policy": "camera=(self), geolocation=(self), microphone=()",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "X-Robots-Tag": "noindex"
+      },
+      "continue": true
+    },
     {
       "src": "/api/(.*)",
       "dest": "/backend/index.py"

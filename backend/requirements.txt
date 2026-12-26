@@ -19,3 +19,5 @@ python-multipart==0.0.20
 
 # Testing
 pytest==9.1.1
+# Used by the test client of FastAPI
+httpx==0.28.1

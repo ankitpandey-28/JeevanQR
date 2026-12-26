@@ -30,6 +30,8 @@
           <div class="pill">Please inform ambulance / कृपया एम्बुलेंस बुलाएं</div>
         </div>
         <div id="loadError" class="error hidden"></div>
+        <!-- A plain link, so that it works even if the details do not load -->
+        <a href="tel:112" class="call-112">🚨 Call 112 / 112 पर कॉल करें</a>
       </section>
 
       <section class="card">
@@ -50,26 +52,37 @@
 
       <section class="card">
         <h2 style="margin-top: 0; font-size: 1rem">
-          📸 Accident Photo (One-Time)<br />
-          📸 दुर्घटना फोटो (एक बार)
+          📸 Accident Photo<br />
+          📸 दुर्घटना फोटो
         </h2>
         
         <div class="info-text">
-          Take a photo of the accident scene to help emergency responders understand the situation better.
-          This photo will be shared automatically with all emergency contacts and can only be viewed once.
+          Take a photo of the accident scene to help others understand the situation.
+          You choose which emergency contacts get it, and press Send in WhatsApp yourself.
           <br><br>
-          दुर्घटना स्थल की फोटो लें ताकि आपातकालीन प्रतिक्रियाकर्ताओं को स्थिति को बेहतर समझ सकें।
-          यह फोटो स्वचालित रूप से सभी आपातकालीन संपर्कों के साथ साझा की जाएगी और केवल एक बार देखी जा सकती है।
+          दुर्घटना स्थल की फोटो लें ताकि दूसरे लोग स्थिति को समझ सकें।
+          आप खुद चुनेंगे कि फोटो किसे भेजनी है, और WhatsApp में खुद Send दबाएंगे।
+          <br><br>
+          🔒 <strong>Privacy:</strong> The photo is uploaded to the internet. Anyone who has its link
+          may be able to open it, and it is not deleted automatically.
+          Share it only with people who need it.
+          <br>
+          🔒 <strong>गोपनीयता:</strong> फोटो इंटरनेट पर अपलोड होती है। जिसके पास लिंक है वह इसे देख सकता है,
+          और यह अपने आप नहीं हटती। केवल जरूरी लोगों को ही भेजें।
         </div>
 
-        <button id="cameraBtn" class="btn-large btn-secondary">
+        <button type="button" id="cameraBtn" class="btn-large btn-secondary">
           📸 Take Accident Photo<br />
           📸 दुर्घटना फोटो लें
         </button>
+        <button type="button" id="nativeCameraBtn" class="btn-large btn-secondary hidden" style="margin-top:12px;">
+          📱 Use Phone Camera App<br />
+          📱 फोन का कैमरा ऐप खोलें
+        </button>
         
-        <div id="cameraStatus" class="info-text"></div>
+        <div id="cameraStatus" class="info-text" role="status"></div>
         <div id="cameraPreview" class="hidden">
-          <video id="cameraVideo" style="width: 100%; max-width: 400px; border-radius: 8px;"></video>
+          <video id="cameraVideo" autoplay muted playsinline style="width: 100%; max-width: 400px; border-radius: 8px;"></video>
           <div style="margin-top: 12px;">
             <button id="captureBtn" class="btn-large btn-primary">
               📸 Capture Photo<br />
@@ -83,8 +96,12 @@
         </div>
         
         <div id="photoResult" class="hidden">
-          <img id="capturedPhoto" style="width: 100%; max-width: 400px; border-radius: 8px; margin-bottom: 12px;" />
-          <div id="photoStatus" class="info-text"></div>
+          <img id="capturedPhoto" alt="Captured accident photo" style="width: 100%; max-width: 400px; border-radius: 8px; margin-bottom: 12px;" />
+          <button type="button" id="photoRetryBtn" class="btn-large btn-primary hidden">
+            🔄 Retry Upload<br />
+            🔄 फिर से अपलोड करें
+          </button>
+          <div id="photoStatus" class="info-text" role="status"></div>
         </div>
 
         <div id="photoShareActions" class="hidden" style="margin-top:16px;">

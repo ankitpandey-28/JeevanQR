@@ -40,8 +40,10 @@
   function isValidIndianPhone(phone) {
     if (!/^[0-9+()\-\s]+$/.test(phone)) return false;
     const cleaned = phone.replace(/\D/g, '');
-    // Allow 3-digit helpline numbers (like 112, 108) or regular phone numbers (10-13 digits)
-    return (cleaned.length === 3) || (cleaned.length >= 10 && cleaned.length <= 13);
+    // India only: a short code such as 112, or 10 digits with an optional +91, 91 or 0.
+    // Same rule as is_valid_indian_phone on the server.
+    if (phone.trim().startsWith('+')) return /^91[1-9]\d{9}$/.test(cleaned);
+    return /^(\d{3}|(91|0)?[1-9]\d{9})$/.test(cleaned);
   }
 
   /**
@@ -80,7 +82,7 @@
         required
       />
       <div class="info-text">
-        Prefer Indian mobile number with STD / ISD code if needed.
+        Indian numbers only. WhatsApp needs a mobile number. केवल भारतीय नंबर।
       </div>
     `;
     
@@ -118,7 +120,7 @@
       const name = item.querySelector('.contact-name').value.trim();
       const phone = item.querySelector('.contact-phone').value.trim();
       
-      if (name && phone) {
+      if (name || phone) {
         contacts.push({ name, phone });
       }
     });
@@ -139,6 +141,10 @@
     }
     
     for (const contact of contacts) {
+      if (!contact.name || !contact.phone) {
+        showError('Please enter both a name and a number for each contact. कृपया हर संपर्क का नाम और नंबर दोनों दें।');
+        return false;
+      }
       if (!isValidIndianPhone(contact.phone)) {
         showError(`Invalid phone number for ${contact.name}. कृपया सही फोन नंबर दें।`);
         return false;
@@ -168,6 +174,10 @@
    * Go back to registration page
    */
   function goBack() {
+    const contacts = collectContacts();
+    if (contacts.length > 0) {
+      sessionStorage.setItem('emergencyContacts', JSON.stringify(contacts));
+    }
     window.location.href = '/';
   }
 

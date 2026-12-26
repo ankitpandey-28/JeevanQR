@@ -13,6 +13,7 @@
   // Cloudinary configuration - your cloud name has been set below.
   // Create an unsigned upload preset in your Cloudinary dashboard (Settings → Upload)
   // and paste its name in `CLOUDINARY_UPLOAD_PRESET`.
-  window.CLOUDINARY_UPLOAD_URL = 'https://api.cloudinary.com/v1_1/dxnr97voo/upload';
-  window.CLOUDINARY_UPLOAD_PRESET = '<your_unsigned_upload_preset>';
+  // Both values are public. Never put the Cloudinary API secret in this file.
+  window.CLOUDINARY_UPLOAD_URL = 'https://api.cloudinary.com/v1_1/dxnr97voo/image/upload';
+  window.CLOUDINARY_UPLOAD_PRESET = 'jeevanqr_unsigned';
 })();

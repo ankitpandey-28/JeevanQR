@@ -11,7 +11,9 @@ from app.middleware.error_handler import (
     generic_exception_handler,
     http_exception_handler,
 )
+from app.middleware.security import add_security
 from app.routers import pages, photos, qr, registration, stats, users
+from app.services.site_url import SiteUrlError, get_site_url
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -26,6 +28,11 @@ async def lifespan(app: FastAPI):
     logger.info(f'  Environment: {settings.ENVIRONMENT}')
     logger.info(f'  Serverless: {settings.is_serverless}')
     logger.info('=========================================')
+    if settings.is_public_site:
+        try:
+            get_site_url('')
+        except SiteUrlError as error:
+            logger.error('QR codes cannot be created: %s', error)
     yield
 
 
@@ -36,11 +43,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+add_security(app)
+
 # CORS middleware
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.ALLOWED_ORIGIN] if settings.ALLOWED_ORIGIN else ['*'],
-    allow_credentials=True,
+    allow_credentials=False,  # There are no cookies or logins
     allow_methods=['*'],
     allow_headers=['*'],
 )

@@ -4,6 +4,9 @@ node_modules/
 # Database files (contain user data)
 database/users.json
 database/accident_logs.json
+database/revoked.json
+database/*.damaged-*
+database/*.tmp
 
 # Environment
 .env

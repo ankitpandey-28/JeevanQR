@@ -10,6 +10,9 @@ const LOCATION_ERRORS = {
   3: 'GPS took too long. Move to an open area and try again. GPS में बहुत समय लगा। खुली जगह पर जाकर फिर कोशिश करें।'
 };
 
+// The browser's own GPS limit does not run while it is asking for permission
+const LOCATION_ANSWER_MS = 30000;
+
 class LocationSharingService {
   constructor() {
     this.isOnline = navigator.onLine;
@@ -56,6 +59,7 @@ class LocationSharingService {
           maximumAge: 0
         }
       );
+      setTimeout(() => reject(new Error(LOCATION_ERRORS[3])), LOCATION_ANSWER_MS);
     });
   }
 

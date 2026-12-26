@@ -10,6 +10,8 @@
   const privacyForm = document.getElementById('privacyForm');
   const messageEl = document.getElementById('message');
   const successEl = document.getElementById('success');
+  const deleteBtn = document.getElementById('deleteDataBtn');
+  const API_BASE = window.API_BASE || '';
 
   // State
   let userData = {};
@@ -99,17 +101,93 @@
     window.history.back();
   }
 
+  function savedQRCodes() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('myQRCodes') || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  /**
+   * The QR and code typed by the owner, for a QR made in another browser
+   */
+  function typedQRCode() {
+    const link = document.getElementById('deleteLink').value.trim();
+    const manageKey = document.getElementById('deleteCode').value.trim();
+    if (!link && !manageKey) return null;
+    if (!link || !manageKey) {
+      throw new Error('Enter both the QR link and the delete code. QR लिंक और डिलीट कोड दोनों दें।');
+    }
+    // Accept a scan link, a QR page link or only the token
+    const token = link.replace(/^.*(?:\/scan\/|[?&]token=)/, '').replace(/[?#&].*$/, '');
+    return { token, manageKey };
+  }
+
+  /**
+   * Delete on the server. Resolves only if the server confirms it.
+   */
+  async function deleteOnServer({ token, manageKey }) {
+    let response;
+    try {
+      response = await fetch(API_BASE + '/api/users/' + encodeURIComponent(token), {
+        method: 'DELETE',
+        headers: { 'X-Manage-Key': manageKey }
+      });
+    } catch (e) {
+      throw new Error('Could not reach the server. Check the internet and try again. सर्वर से संपर्क नहीं हुआ।');
+    }
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.deleted !== true) {
+      throw new Error(result.error || `Deletion failed (error ${response.status}).`);
+    }
+  }
+
   /**
    * Delete all user data (privacy request)
    */
-  function deleteAllData() {
-    if (confirm('Are you sure you want to delete all your emergency data? This action cannot be undone.\n\nक्या आप वाकई अपना सभी आपातकालीन डेटा हटाना चाहते हैं? यह कार्रवाई पूर्ववत नहीं की जा सकती।')) {
-      // Clear all storage
-      sessionStorage.clear();
-      localStorage.removeItem('privacySettings');
-      
-      // Redirect to home
-      window.location.href = '/';
+  async function deleteAllData() {
+    hideMessages();
+    let targets;
+    try {
+      const typed = typedQRCode();
+      targets = savedQRCodes().filter((qr) => !typed || qr.token !== typed.token);
+      if (typed) targets.push(typed);
+    } catch (error) {
+      showError(error.message);
+      return;
+    }
+
+    if (!confirm('Are you sure you want to delete all your emergency data? This action cannot be undone.\n\nक्या आप वाकई अपना सभी आपातकालीन डेटा हटाना चाहते हैं? यह कार्रवाई पूर्ववत नहीं की जा सकती।')) {
+      return;
+    }
+
+    deleteBtn.disabled = true;
+    const failed = [];
+    for (const target of targets) {
+      try {
+        await deleteOnServer(target);
+      } catch (error) {
+        failed.push({ target, message: error.message });
+      }
+    }
+    deleteBtn.disabled = false;
+
+    sessionStorage.clear();
+    localStorage.removeItem('privacySettings');
+    // Keep the codes that did not work, so that the owner can try again
+    const remaining = failed.map(({ target }) => target);
+    if (remaining.length) localStorage.setItem('myQRCodes', JSON.stringify(remaining));
+    else localStorage.removeItem('myQRCodes');
+
+    const deleted = targets.length - failed.length;
+    if (failed.length) {
+      showError(`Deleted ${deleted} of ${targets.length} QR codes from the server. ${failed[0].message}`);
+    } else if (deleted) {
+      showSuccess(`Deleted from the server: ${deleted} QR code(s). They no longer work. Photos on Cloudinary are not included. सर्वर से डेटा हट गया और QR बंद हो गया।`);
+    } else {
+      showError('Only this browser was cleared. No QR code was deleted: enter its link and delete code below. केवल यह ब्राउज़र साफ हुआ है, कोई QR नहीं हटा।');
     }
   }
 
@@ -120,7 +198,7 @@
   });
 
   document.getElementById('backBtn').addEventListener('click', goBack);
-  document.getElementById('deleteDataBtn').addEventListener('click', deleteAllData);
+  deleteBtn.addEventListener('click', deleteAllData);
 
   // Initialize
   loadUserData();

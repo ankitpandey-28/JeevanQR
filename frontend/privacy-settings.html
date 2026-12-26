@@ -29,14 +29,21 @@
           आपातकालीन संपर्क गोपनीयता
         </h2>
 
+        <p class="info-text">
+          ⚠️ These choices are only saved in this browser for now. They do not change what a scanned QR shows,
+          and nothing is deleted after a set time.<br />
+          ⚠️ ये विकल्प अभी केवल इस ब्राउज़र में सेव होते हैं। इनसे स्कैन किए गए QR की जानकारी नहीं बदलती और
+          कुछ भी अपने आप नहीं हटता।
+        </p>
+
         <form id="privacyForm">
           <div class="privacy-option">
             <label style="display: flex; align-items: center; cursor: pointer;">
               <input type="checkbox" id="hidePhoneNumbers" checked>
               <span style="margin-left: 8px;">
                 <strong>Hide Phone Numbers</strong><br>
-                <small>Emergency contacts' phone numbers will never be displayed publicly</small><br>
-                <small>आपातकालीन संपर्कों के फोन नंबर कभी सार्वजनिक रूप से प्रदर्शित नहीं होंगे</small>
+                <small>Phone numbers are not shown as text on the scan page, but the QR contains them</small><br>
+                <small>फोन नंबर स्कैन पेज पर नहीं दिखते, लेकिन QR में मौजूद होते हैं</small>
               </span>
             </label>
           </div>
@@ -105,15 +112,26 @@
           गोपनीयता कार्रवाई
         </h3>
         
+        <p class="info-text">
+          QR codes made in this browser are found automatically. For another one, enter its link and delete code.<br />
+          इस ब्राउज़र में बने QR अपने आप मिल जाते हैं। दूसरे QR के लिए उसका लिंक और डिलीट कोड दें।
+        </p>
+        <label for="deleteLink">QR link / QR लिंक</label>
+        <input id="deleteLink" type="text" autocomplete="off" placeholder="https://.../scan/..." />
+        <label for="deleteCode">Delete code / डिलीट कोड</label>
+        <input id="deleteCode" type="text" autocomplete="off" />
+
         <button id="deleteDataBtn" class="btn-secondary" style="background-color: #dc3545; color: white;">
           🗑️ Delete All My Data<br />
           🗑️ मेरा सभी डेटा हटाएं
         </button>
         
         <p class="info-text" style="margin-top: 12px;">
-          This will permanently delete your emergency QR code and all contact information.<br>
+          This deletes your details, locations and photos from our server and switches off the QR.
+          A printed QR still contains your details, so destroy it too. Photos on Cloudinary are not deleted.<br>
           You will need to create a new QR code if you want to use this service again.<br><br>
-          यह आपके आपातकालीन QR कोड और सभी संपर्क जानकारी को स्थायी रूप से हटा देगा।<br>
+          इससे सर्वर से आपकी जानकारी, लोकेशन और फोटो हट जाती हैं और QR बंद हो जाता है।
+          छपे हुए QR में जानकारी रहती है, इसलिए उसे भी नष्ट कर दें। Cloudinary की फोटो नहीं हटतीं।<br>
           यदि आप इस सेवा का फिर से उपयोग करना चाहते हैं तो आपको एक नया QR कोड बनाना होगा।
         </p>
       </section>
