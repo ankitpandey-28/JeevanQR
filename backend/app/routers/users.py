@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from app import storage
 from app.config import settings
 from app.database import delete_all_data, get_user
+from app.db.repository import PHOTO_LINK_DAYS
 from app.schemas.users import LocationRequest, PhotoRecord
 from app.services import cloudinary_service
 from app.utils.helpers import encode_base64
@@ -49,6 +50,19 @@ async def post_location(token: str, body: LocationRequest):
     })
     
     return {'ok': True}
+
+
+@router.post('/api/users/{token}/photos/sign', summary="Allow a protected photo upload", description="Return a signed form for one upload to Cloudinary, and the link under which only this site shows the photo.")
+async def sign_photo(token: str):
+    if not settings.uses_postgres or not cloudinary_service.is_configured():
+        return {'protected': False}
+    if (await storage.find(token)).status != 'active':
+        return JSONResponse(content={'error': 'User not found'}, status_code=404)
+    started = await storage.start_protected_photo(token)
+    if not started:  # An old QR that is not stored here, or too many photos
+        return {'protected': False}
+    view_token, form = started
+    return {'protected': True, **form, 'viewPath': f'/photo/{view_token}', 'linkDays': PHOTO_LINK_DAYS}
 
 
 @router.post('/api/users/{token}/photos', summary="Remember an uploaded photo", description="Link a Cloudinary photo to a QR code, so that it is deleted with it. Needs the signature from Cloudinary's upload answer.")

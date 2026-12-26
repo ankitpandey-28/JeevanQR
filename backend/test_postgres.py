@@ -91,8 +91,8 @@ def cloudinary(monkeypatch):
     """A stand-in for Cloudinary's deletion. Records what was asked for."""
     for name in ("CLOUD_NAME", "API_KEY", "API_SECRET"):
         monkeypatch.setattr(settings, f"CLOUDINARY_{name}", f"test-{name}")
-    state = type("State", (), {"asked": [], "works": True})()
-    monkeypatch.setattr(cloudinary_service, "delete_photo", lambda public_id: state.asked.append(public_id) or state.works)
+    state = type("State", (), {"asked": [], "protected": [], "works": True})()
+    monkeypatch.setattr(cloudinary_service, "delete_photo", lambda public_id, protected=False: state.asked.append(public_id) or state.protected.append(protected) or state.works)
     return state
 
 
@@ -589,3 +589,91 @@ class TestImport:
         with pytest.raises(ValueError, match="photos.json"):
             json_import.import_json(folder, apply=True)
         assert count("profiles") == 0
+
+
+class TestProtectedPhotos:
+    JPEG = b"\xff\xd8\xff" + b"\x00" * 50
+
+    def sign(self, token):
+        return client.post(f"/api/users/{token}/photos/sign").json()
+
+    def test_shown_only_through_this_site(self, cloudinary, monkeypatch):
+        user = register()
+        ticket = self.sign(user["token"])
+        fields = ticket["fields"]
+        assert ticket["protected"] and fields["type"] == "authenticated" and fields["allowed_formats"] == "jpg"
+        assert "test-API_SECRET" not in json.dumps(ticket)
+        monkeypatch.setattr(cloudinary_service, "fetch_protected", lambda public_id: self.JPEG if public_id == fields["public_id"] else None)
+        code = ticket["viewPath"].rsplit("/", 1)[1]
+        for _ in range(2):  # several helpers and relatives may open it
+            info = client.post(f"/api/photos/{code}/view").json()
+            assert info["photoUrl"] == f"/api/photos/{code}/image" and info["oneTime"] is False
+            assert "cloudinary" not in json.dumps(info) and fields["public_id"] not in json.dumps(info)
+            picture = client.get(info["photoUrl"])
+            assert picture.content == self.JPEG and picture.headers["cache-control"] == "no-store"
+        assert client.get("/api/photos/wrong/image").status_code == 404
+
+    def test_the_link_ends(self, cloudinary, monkeypatch):
+        monkeypatch.setattr(cloudinary_service, "fetch_protected", lambda _: self.JPEG)
+        user = register()
+        code = self.sign(user["token"])["viewPath"].rsplit("/", 1)[1]
+        assert client.get(f"/api/photos/{code}/image").status_code == 200
+        sql("UPDATE emergency_photos SET created_at = now() - interval '8 days'")
+        assert client.get(f"/api/photos/{code}/image").status_code == 404
+        assert client.post(f"/api/photos/{code}/view").status_code == 404
+
+    def test_deleting_the_qr_deletes_the_photo_and_the_link(self, cloudinary, monkeypatch):
+        monkeypatch.setattr(cloudinary_service, "fetch_protected", lambda _: self.JPEG)
+        user = register()
+        ticket = self.sign(user["token"])
+        code = ticket["viewPath"].rsplit("/", 1)[1]
+        cloudinary.works = False
+        assert remove(user).json()["photosPending"] == 1
+        assert client.get(f"/api/photos/{code}/image").status_code == 404  # at once, even if Cloudinary is down
+        cloudinary.works = True
+        assert remove(user).json()["photosPending"] == 0
+        assert set(cloudinary.asked) == {ticket["fields"]["public_id"]} and all(cloudinary.protected)
+        assert client.post(f"/api/users/{user['token']}/photos/sign").status_code == 404
+
+    def test_not_offered_without_the_secret_or_for_unknown_qrs(self, cloudinary, monkeypatch):
+        assert client.post("/api/users/v2." + "A" * 22 + "/photos/sign").status_code == 404
+        user = register()
+        monkeypatch.setattr(settings, "CLOUDINARY_API_SECRET", None)
+        assert self.sign(user["token"]) == {"protected": False}
+        assert count("emergency_photos") == 0
+
+    def test_no_more_than_the_limit(self, cloudinary, monkeypatch):
+        monkeypatch.setattr(repository, "MAX_PHOTOS_PER_QR", 2)
+        user = register()
+        assert [self.sign(user["token"])["protected"] for _ in range(3)] == [True, True, False]
+
+    def test_signatures_match_cloudinarys_own_library(self, cloudinary, monkeypatch):
+        """The expected values were made with the official cloudinary package, version 1.49.0."""
+        for name, value in (("CLOUD_NAME", "demo"), ("API_KEY", "k"), ("API_SECRET", "s3cret")):
+            monkeypatch.setattr(settings, f"CLOUDINARY_{name}", value)
+        monkeypatch.setattr(cloudinary_service.time, "time", lambda: 1800000000)
+        assert cloudinary_service.sign_upload("jeevanqr/abc")["fields"]["signature"] == "6f4309942f4f1a149097cb1dd9195d2fe6801cbf"
+        assert cloudinary_service.protected_url("jeevanqr/abc") == (
+            "https://res.cloudinary.com/demo/image/authenticated/s--vY1HJjHU--/c_limit,q_auto,w_1600/v1/jeevanqr/abc.jpg")
+
+
+def test_health_check(monkeypatch):
+    assert client.get("/api/health").json() == {"status": "ok", "storage": "postgresql"}
+    use(monkeypatch, UNREACHABLE)
+    assert client.get("/api/health").status_code == 503
+
+
+def test_the_accepted_notice_is_kept():
+    register(noticeVersion="2026-12-27")
+    register()
+    assert sorted(sql("SELECT notice_version FROM profiles"), key=str) == [("2026-12-27",), (None,)]
+
+
+def test_old_locations_are_deleted_only_when_asked():
+    user = register()
+    for _ in range(2):
+        client.post(f"/api/users/{user['token']}/location", json={"latitude": 28.6, "longitude": 77.2})
+    assert count("location_reports") == 2
+    sql("UPDATE location_reports SET created_at = now() - interval '91 days' WHERE id = (SELECT id FROM location_reports LIMIT 1)")
+    assert manage.forget_locations(90, apply=False) == 0 and count("location_reports") == 2
+    assert manage.forget_locations(90, apply=True) == 0 and count("location_reports") == 1

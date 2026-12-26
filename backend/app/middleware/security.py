@@ -22,6 +22,7 @@ SECURITY_HEADERS = {
     # The address of a scan page contains the person's details
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
+    "Strict-Transport-Security": "max-age=31536000",
     "X-Frame-Options": "DENY",
     "X-Robots-Tag": "noindex",
 }

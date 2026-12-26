@@ -99,4 +99,4 @@ def test_wrong_list_of_deleted_qr_codes_stops_the_server(tmp_path, monkeypatch):
 
 def test_requirements_include_what_the_tests_import():
     text = (Path(__file__).parent / "requirements.txt").read_text(encoding="utf-8")
-    assert "httpx==" in text  # needed by fastapi.testclient
+    assert "httpx2==" in text  # needed by fastapi.testclient

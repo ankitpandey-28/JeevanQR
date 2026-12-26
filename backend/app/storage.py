@@ -115,8 +115,8 @@ def delete_waiting_photos(qr_id=None) -> int:
 
 
 def _delete_photo_file(storage: str, reference: str) -> bool:
-    if storage == "cloudinary":
-        return cloudinary_service.delete_photo(reference)
+    if storage in ("cloudinary", "protected"):
+        return cloudinary_service.delete_photo(reference, protected=storage == "protected")
     try:
         (settings.UPLOADS_DIR / Path(reference).name).unlink(missing_ok=True)
         return True
@@ -127,6 +127,26 @@ def _delete_photo_file(storage: str, reference: str) -> bool:
 
 async def add_cloudinary_photo(token: str, public_id: str) -> bool:
     return await _write(repository.add_photo, lookup_hash(token), "cloudinary", public_id)
+
+
+async def start_protected_photo(token: str) -> tuple[str, dict] | None:
+    """Allow one protected upload. Returns the link's code and the signed form.
+
+    The photo is recorded before it is uploaded, so none can exist unnoticed.
+    """
+    public_id, view_token = f"jeevanqr/{secrets.token_hex(16)}", secrets.token_urlsafe(16)
+    if not await _write(repository.add_photo, lookup_hash(token), "protected", public_id, sha256(view_token)):
+        return None
+    return view_token, cloudinary_service.sign_upload(public_id)
+
+
+async def read_protected_photo(view_token: str) -> bytes | None:
+    if not settings.uses_postgres:
+        return None
+    info = await _read(repository.get_photo, sha256(view_token))
+    if not info or info["storage"] != "protected":
+        return None
+    return await to_thread.run_sync(cloudinary_service.fetch_protected, info["filename"])
 
 
 async def add_server_photo(token: str, info: dict) -> bool:
@@ -162,6 +182,14 @@ async def add_location(token: str, location: dict) -> bool:
 
 async def get_stats() -> dict:
     return await _read(repository.get_stats) if settings.uses_postgres else database.get_stats()
+
+
+async def check() -> str:
+    """Return which storage is in use. Raises StorageUnavailable if it does not work."""
+    if settings.uses_postgres:
+        await _read(repository.ping)
+        return "postgresql"
+    return "none" if settings.is_serverless else "json"
 
 
 async def count_write(key: str, seconds: int) -> int:

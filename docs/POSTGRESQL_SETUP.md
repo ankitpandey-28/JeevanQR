@@ -33,7 +33,7 @@ Run the first two again after every update that adds a file to `backend/migratio
 ## Photo deletion
 
 Set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` on the server only. Without them photos
-are not recorded and not deleted. To check it: scan a test QR, take a picture of a wall, delete the QR, and look in the
+are not protected, not recorded and not deleted. To check it: scan a test QR, take a picture of a wall, delete the QR, and look in the
 Cloudinary Media Library. The picture must be gone.
 
 ## Tests
@@ -54,6 +54,8 @@ Neon's free plan can go back at most 6 hours; paid plans keep more. Also make yo
 pg_dump --format=custom --file=jeevanqr.dump "$DATABASE_URL_UNPOOLED"
 pg_restore --clean --if-exists --dbname="$DATABASE_URL_UNPOOLED" jeevanqr.dump
 ```
+
+`pg_dump` must be at least as new as the server. This was practised with PostgreSQL 17 on this computer, not with Neon.
 
 Dumps contain personal data: encrypt them and delete them after a fixed time. **Restoring an old copy brings back people
 who deleted their data since then.** Before going online again, compare `audit_logs` and delete them again.

@@ -47,6 +47,18 @@
   }
 
   /**
+   * Read saved form data. Damaged data counts as none, so the page still works.
+   */
+  function readSaved(key, empty) {
+    try {
+      const value = JSON.parse(sessionStorage.getItem(key));
+      return value && Array.isArray(value) === Array.isArray(empty) ? value : empty;
+    } catch (e) {
+      return empty;
+    }
+  }
+
+  /**
    * Add new contact fields
    */
   function addContactFields() {
@@ -65,6 +77,7 @@
       <input
         type="text"
         class="contact-name"
+        maxlength="80"
         autocomplete="name"
         placeholder="e.g. Sunita Kumar"
         required
@@ -190,10 +203,8 @@
   nextBtn.addEventListener('click', goToNextPage);
 
   // Load existing contacts if coming back from next page
-  const existingContacts = sessionStorage.getItem('emergencyContacts');
-  if (existingContacts) {
-    const contacts = JSON.parse(existingContacts);
-    
+  const contacts = readSaved('emergencyContacts', []);
+  if (contacts.length) {
     // Clear existing fields except first one
     const firstContact = contactsList.querySelector('.contact-item');
     contactsList.innerHTML = '';

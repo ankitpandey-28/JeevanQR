@@ -24,6 +24,8 @@ The only remedy is to destroy the printed QR and make a new one.
 | Rate limit | 20 writes per minute, per address and action, counted for all servers together with PostgreSQL. Scanning is never limited |
 | Input | Indian numbers only, known blood groups, length limits, Google Maps links only |
 | Photo files on this server | JPEG, PNG or WebP by content, 5 MB at most, names that cannot be guessed |
+| Accident photos | With the Cloudinary secret and PostgreSQL: signed upload of one JPEG, shown only through this site for 7 days, and the link stops at once when the QR is deleted |
+| Consent | Unticked box, and the accepted notice version is stored |
 | Cloudinary links | Only `https` image links from the site's own account are shared |
 | Browser | Content Security Policy, no framing, no referrer, camera and location only for this site |
 | Logs | No names, coordinates or tokens in the app's own messages |
@@ -40,20 +42,21 @@ The only remedy is to destroy the printed QR and make a new one.
 5. **Old QR codes without a delete code** can be switched off only by the operator: `python manage.py revoke LINK`.
    Check first that the person asking is the owner.
 6. **There are no accounts.** Whoever has the delete code is treated as the owner. A lost code cannot be replaced.
-7. **Some photos are not deleted:** those taken before this version, those whose record did not reach the server, all
+7. **Some photos have public links that do not end,** if the secret is not set, the QR is an old one that is not in the
+   database, or the protected upload fails: then the photo goes out with a public link, and the page says so.
+   **Some photos are not deleted:** those taken before this version, those whose record did not reach the server, all
    of them if the Cloudinary secret is not set, and copies in WhatsApp or in Cloudinary's own backups.
 8. **Database backups** keep deleted data until they expire.
 9. **The database host can read the details.** They are encrypted on its disks, not by this app.
 10. **Unsigned Cloudinary uploads are open to anyone** who reads `config.js`. Limit the preset to images and one folder.
-11. **Location reports are kept** until the owner deletes the QR.
+11. **Location reports are kept** until the owner deletes the QR, or you run `python manage.py forget-locations`.
 12. The Content Security Policy still allows inline scripts, because the pages use them.
 13. Web server access logs contain page addresses, and a scan address contains the QR's code.
 
 ## Privacy law
 
-India's Digital Personal Data Protection Act, 2023 applies to details like these. The app now tells people what
-the QR contains and to ask their contacts first. Still open: a privacy notice with a contact person, a way for
-the listed contacts to object, fixed retention periods, and a legal review. This is not legal advice.
+See [PRIVACY.md](PRIVACY.md). Still open: the contact person in the notice, a way for the listed contacts to object,
+retention periods, and a legal review.
 
 ## Moving printed QR codes to the new kind
 

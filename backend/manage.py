@@ -5,6 +5,7 @@
   python manage.py import-json --apply   Back up the JSON files, then import them
   python manage.py revoke LINK           Switch off a QR without its delete code
   python manage.py delete-photos         Try again to delete photos that are still waiting
+  python manage.py forget-locations --days 90 [--apply]   Delete old accident locations
 """
 
 import argparse
@@ -71,6 +72,14 @@ def delete_photos() -> int:
     return 1 if left else 0
 
 
+def forget_locations(days: int, apply: bool) -> int:
+    if days < 1:
+        raise ValueError("--days must be 1 or more")
+    found = repository.forget_locations(days, apply=apply)
+    print(f"Locations older than {days} days: {found}. " + ("Deleted." if apply else "Nothing was deleted. Add --apply to delete."))
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -81,6 +90,9 @@ def main() -> int:
     importer.add_argument("--backups", type=Path, default=settings.BASE_DIR / "backups")
     commands.add_parser("revoke").add_argument("link")
     commands.add_parser("delete-photos")
+    forget = commands.add_parser("forget-locations")
+    forget.add_argument("--days", type=int, required=True)
+    forget.add_argument("--apply", action="store_true")
     options = parser.parse_args()
     logging.basicConfig(level=logging.ERROR)
     if not settings.uses_postgres:
@@ -91,6 +103,8 @@ def main() -> int:
             return check()
         if options.command == "import-json":
             return import_json(options.folder, options.backups, options.apply)
+        if options.command == "forget-locations":
+            return forget_locations(options.days, options.apply)
         return revoke(options.link) if options.command == "revoke" else delete_photos()
     except (StorageUnavailable, ValueError, OSError) as err:
         print(f"FAIL: {err}")

@@ -4,7 +4,7 @@ Pydantic models for the user registration endpoint.
 Field names use camelCase to match the frontend JSON format.
 """
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class EmergencyContact(BaseModel):
@@ -31,6 +31,7 @@ class RegisterRequest(BaseModel):
     bloodGroup: str = ""
     emergencyContacts: list[EmergencyContact] = []
     governmentHelplines: list[GovernmentHelpline] = []
+    noticeVersion: str = Field(default="", max_length=20)  # The privacy notice that was accepted
 
 
 class RegisterResponse(BaseModel):

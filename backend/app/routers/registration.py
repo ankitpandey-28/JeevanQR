@@ -67,7 +67,7 @@ async def register(request: RegisterRequest):
     }
     
     if settings.uses_postgres:
-        token, manage_key = await storage.create(user)
+        token, manage_key = await storage.create({**user, 'noticeVersion': request.noticeVersion.strip()})
         return _answer(token, manage_key)
 
     token = encode_user_token(user)

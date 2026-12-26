@@ -122,9 +122,19 @@ async def open_photo(view_token: str):
     if photo_info.get('viewed'):
         return JSONResponse(content={'error': 'Photo link expired - one-time access only'}, status_code=410)
 
+    protected = photo_info.get('storage') == 'protected'
     return {
-        'photoUrl': f"/uploads/{photo_info['filename']}",
+        'photoUrl': f'/api/photos/{view_token}/image' if protected else f"/uploads/{photo_info['filename']}",
+        'oneTime': not protected,
         'patientName': photo_info.get('patientName', ''),
         'timestamp': photo_info.get('timestamp', ''),
         'uploadedAt': photo_info.get('uploadedAt', ''),
     }
+
+
+@router.get('/api/photos/{view_token}/image', summary="Protected photo", description="The photo itself, fetched from Cloudinary by this server. Works until the link ends or the QR is deleted.")
+async def photo_image(view_token: str):
+    contents = await storage.read_protected_photo(view_token)
+    if contents is None:
+        return JSONResponse(content={'error': 'Photo not found or expired'}, status_code=404)
+    return Response(content=contents, media_type='image/jpeg', headers={'Cache-Control': 'no-store'})

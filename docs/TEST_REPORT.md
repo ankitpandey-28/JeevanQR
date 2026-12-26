@@ -6,19 +6,37 @@
 
 | Check | Result |
 |---|---|
-| Python: `python -m pytest -q` | PASS, 251 of 251 with a real PostgreSQL 17 on this computer. Without one, 189 run and the PostgreSQL file is skipped |
-| JavaScript: `node --test tests/*.cjs` | PASS, 54 of 54 |
+| Python: `python -m pytest -q` | PASS, 260 of 260 with a real PostgreSQL 17 on this computer. Without one, 189 run and the PostgreSQL file is skipped |
+| JavaScript: `node --test tests/*.cjs` | PASS, 59 of 59 |
 | Browser: create a QR, scan, open camera, delete, scan again (Edge, stand-in camera) | PASS |
-| All pages at 320 px width, also with a 60-letter name | PASS |
+| 8 pages at 320, 375, 390, 430, 768 and 1280 px, with 20 contacts and very long names: nothing cut off, buttons at least 44 px high | PASS, 48 of 48 |
+| Database upgrade from `0001` to `0002` with 500 profiles | PASS, unchanged |
+| Backup with `pg_dump`, restore into a new database, scan and delete there | PASS, same counts, a deleted QR stayed deleted |
+| Known vulnerabilities (pip-audit) | One open: Pillow CVE-2026-137940, no fixed version |
 | Real `database/` and `uploads/` unchanged by the tests | PASS |
 
 These use a stand-in camera, uploads, GPS and WhatsApp windows. They check the logic, not real phones.
+
+## Speed, on this computer only
+
+One server process and a local PostgreSQL, 6 seconds each. The network, Vercel and Neon add to this and were
+**not measured**. No request failed, and at most 10 database connections were used.
+
+| Scans at once | Per second | Median | 95% below |
+|---|---|---|---|
+| 1 | 432 | 2.2 ms | 2.8 ms |
+| 10 | 560 | 14.5 ms | 27.2 ms |
+| 50 | 493 | 97.5 ms | 142.6 ms |
+| 100 | 356 | 278.0 ms | 378.0 ms |
+| 20 registrations | 149 | 127.1 ms | 200.7 ms |
 
 ## Real services
 
 | Check | Result |
 |---|---|
 | Neon, its pooled address, and the delay after sleep | **NOT VERIFIED**: no Neon database yet |
+| Protected upload, showing it and its deletion at Cloudinary | **NOT VERIFIED**: needs the API secret. The signatures equal those of Cloudinary's own library |
+| Neon backup and restore | **NOT VERIFIED** |
 | Deleting a real photo from Cloudinary | **NOT VERIFIED**: needs the API secret; tests use a stand-in |
 | Real upload of one 64x48 test JPG with preset `jeevanqr_unsigned` | PASS, `node scripts/check-cloudinary.cjs` |
 | `secure_url` is `https`, on `res.cloudinary.com/dxnr97voo/image/upload/` | PASS |

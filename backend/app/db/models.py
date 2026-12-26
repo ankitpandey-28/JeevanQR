@@ -51,6 +51,7 @@ class Profile(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     full_name: Mapped[str] = mapped_column(String(80))
     blood_group: Mapped[str] = mapped_column(String(3))
+    notice_version: Mapped[str | None] = mapped_column(String(20))  # The privacy notice that was accepted
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
@@ -102,7 +103,7 @@ class EmergencyPhoto(Base):
 
     __tablename__ = "emergency_photos"
     __table_args__ = (
-        CheckConstraint("storage IN ('cloudinary','server')", name="storage"),
+        CheckConstraint("storage IN ('cloudinary','protected','server')", name="storage"),
         UniqueConstraint("storage", "reference"),
         Index("ix_emergency_photos_to_delete", "delete_requested_at", postgresql_where=text("delete_requested_at IS NOT NULL")),
     )

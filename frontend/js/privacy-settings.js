@@ -14,7 +14,6 @@
   const API_BASE = window.API_BASE || '';
 
   // State
-  let userData = {};
   let privacySettings = {
     hidePhoneNumbers: true,           // Always hide phone numbers
     requireLocationConsent: true,     // Ask for location sharing consent
@@ -53,11 +52,10 @@
    * Load user data and privacy settings
    */
   function loadUserData() {
-    userData = JSON.parse(sessionStorage.getItem('userData') || '{}');
-    const saved = localStorage.getItem('privacySettings');
-    
-    if (saved) {
-      privacySettings = { ...privacySettings, ...JSON.parse(saved) };
+    try {
+      privacySettings = { ...privacySettings, ...JSON.parse(localStorage.getItem('privacySettings')) };
+    } catch (e) {
+      // Damaged settings: the page, and above all Delete, must still work
     }
     
     // Update form with current settings

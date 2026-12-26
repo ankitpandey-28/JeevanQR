@@ -32,6 +32,9 @@
   // API base (can be set by /js/config.js). Leave empty to use relative paths.
   const API_BASE = window.API_BASE || '';
 
+  // Change this together with the text in privacy.html
+  const NOTICE_VERSION = '2026-12-27';
+
   /**
    * Show error message
    * @param {string} msg - Error message to display
@@ -60,6 +63,18 @@
     const digits = phone.replace(/\D/g, '');
     if (phone.trim().startsWith('+')) return /^91\d{8,11}$/.test(digits);
     return digits.length >= 3 && digits.length <= 13;
+  }
+
+  /**
+   * Read saved form data. Damaged data counts as none, so the page still works.
+   */
+  function readSaved(key, empty) {
+    try {
+      const value = JSON.parse(sessionStorage.getItem(key));
+      return value && Array.isArray(value) === Array.isArray(empty) ? value : empty;
+    } catch (e) {
+      return empty;
+    }
   }
 
   /**
@@ -92,6 +107,7 @@
       <input
         type="text"
         class="helpline-name"
+        maxlength="80"
         placeholder="e.g. Medical Emergency"
         ${isCommon ? 'readonly' : 'required'}
       />
@@ -201,8 +217,13 @@
       return;
     }
 
+    if (!document.getElementById('consent').checked) {
+      showError('Please read the privacy notice and tick the box first. कृपया पहले गोपनीयता सूचना पढ़ें और बॉक्स पर टिक करें।');
+      return;
+    }
+
     // Collect all data
-    const emergencyContacts = JSON.parse(sessionStorage.getItem('emergencyContacts') || '[]');
+    const emergencyContacts = readSaved('emergencyContacts', []);
     const governmentHelplines = collectHelplines();
     
     // Disable button during request
@@ -219,7 +240,8 @@
         body: JSON.stringify({
           ...userData,
           emergencyContacts,
-          governmentHelplines
+          governmentHelplines,
+          noticeVersion: NOTICE_VERSION
         })
       });
 
@@ -298,7 +320,7 @@
   // Initialize page
   function initializePage() {
     // Load user data
-    userData = JSON.parse(sessionStorage.getItem('userData') || '{}');
+    userData = readSaved('userData', {});
     
     if (!userData.fullName) {
       // If no user data, go back to registration
@@ -310,10 +332,8 @@
     initializeCommonHelplines();
 
     // Load existing helplines if coming back from this page
-    const existingHelplines = sessionStorage.getItem('governmentHelplines');
-    if (existingHelplines) {
-      const helplines = JSON.parse(existingHelplines);
-      
+    const helplines = readSaved('governmentHelplines', []);
+    if (helplines.length) {
       // Clear existing fields
       helplinesList.innerHTML = '';
       

@@ -7,12 +7,12 @@ which is meant for local development.
 
 | Table | Holds | After deletion |
 |---|---|---|
-| `profiles` | Name, blood group | Deleted |
+| `profiles` | Name, blood group, accepted privacy notice | Deleted |
 | `emergency_contacts` | Name and Indian phone number, in order | Deleted with the profile |
 | `helplines` | Name and number, in order | Deleted with the profile |
 | `location_reports` | Coordinates and time sent from a scan | Deleted with the profile |
 | `qr_codes` | Hash of the QR's code, hash of the delete code, kind, status, times | Stays, status `revoked`, no personal data |
-| `emergency_photos` | Cloudinary public id or file name, hash of the one-time link | Deleted once the photo itself is gone |
+| `emergency_photos` | Cloudinary public id or file name, hash of the link | Deleted once the photo itself is gone |
 | `audit_logs` | Action, QR row, time | Stays, no personal data |
 | `rate_limits` | Hash of minute, address and action; count | Removed after about two minutes |
 

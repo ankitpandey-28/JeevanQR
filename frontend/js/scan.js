@@ -446,7 +446,9 @@
       photoStatus.textContent = '✅ Photo uploaded. फोटो अपलोड हो गई। '
         + (uploadResult.oneTime
           ? '⚠️ The link opens only once, so share it with one contact. लिंक केवल एक बार खुलेगा।'
-          : '⚠️ Anyone who has the link can open this photo. जिसके पास लिंक है वह यह फोटो देख सकता है।');
+          : uploadResult.linkDays
+            ? `🔒 Only people with the link can open it, for ${uploadResult.linkDays} days. केवल लिंक वाले लोग इसे ${uploadResult.linkDays} दिन तक देख सकते हैं।`
+            : '⚠️ Anyone who has the link can open this photo. जिसके पास लिंक है वह यह फोटो देख सकता है।');
       photoShareActions.classList.remove('hidden');
       cameraStatus.textContent = 'Photo is ready to share. Tap the button below. फोटो भेजने के लिए तैयार है।';
     } catch (error) {

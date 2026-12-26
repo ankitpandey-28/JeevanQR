@@ -19,6 +19,7 @@ from sqlalchemy import Connection, Row, delete, func, insert, select, text, upda
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 MAX_PHOTOS_PER_QR = 100
+PHOTO_LINK_DAYS = 7
 
 _LOOKUP = text("""
     SELECT q.status, p.full_name, p.blood_group, p.created_at,
@@ -55,7 +56,8 @@ def add_user(connection: Connection, user: dict, *, lookup_hash: str, delete_key
     """Store one person with contacts, helplines and QR code."""
     profile_id, qr_id = uuid.uuid4(), uuid.uuid4()
     connection.execute(insert(Profile).values(
-        id=profile_id, full_name=user["fullName"], blood_group=user["bloodGroup"], created_at=created_at))
+        id=profile_id, full_name=user["fullName"], blood_group=user["bloodGroup"],
+        notice_version=user.get("noticeVersion") or None, created_at=created_at))
     connection.execute(insert(EmergencyContact), [
         {"profile_id": profile_id, "position": i, "name": c["name"], "phone": c["phone"]}
         for i, c in enumerate(user["emergencyContacts"])])
@@ -165,16 +167,17 @@ def add_photo(lookup_hash: str, storage: str, reference: str, view_token_hash: s
         return True
 
 
-_VIEWABLE = """
-    SELECT f.reference, f.viewed_at, f.created_at, p.full_name FROM emergency_photos f
+_VIEWABLE = f"""
+    SELECT f.storage, f.reference, f.viewed_at, f.created_at, p.full_name FROM emergency_photos f
     JOIN qr_codes q ON q.id = f.qr_code_id JOIN profiles p ON p.id = q.profile_id
     WHERE f.view_token_hash = :hash AND f.delete_requested_at IS NULL
+      AND (f.storage = 'server' OR f.created_at > now() - interval '{PHOTO_LINK_DAYS} days')
 """
 
 
 def _photo_info(row: Row | None) -> dict | None:
     return row and {
-        "filename": row.reference, "viewed": row.viewed_at is not None, "patientName": row.full_name,
+        "storage": row.storage, "filename": row.reference, "viewed": row.viewed_at is not None, "patientName": row.full_name,
         "timestamp": row.created_at.isoformat(), "uploadedAt": row.created_at.isoformat(),
     }
 
@@ -185,10 +188,13 @@ def get_photo(view_token_hash: str) -> dict | None:
 
 
 def open_photo(view_token_hash: str) -> dict | None:
-    """Use up a one-time link. Of two people opening it at once, one gets it."""
+    """Use up a one-time link. Of two people opening it at once, one gets it.
+
+    Links to protected photos are for several helpers and end after some days.
+    """
     with writing() as connection:
         info = _photo_info(connection.execute(text(_VIEWABLE + " FOR UPDATE OF f"), {"hash": view_token_hash}).first())
-        if info and not info["viewed"]:
+        if info and info["storage"] == "server" and not info["viewed"]:
             connection.execute(update(EmergencyPhoto).where(EmergencyPhoto.view_token_hash == view_token_hash).values(viewed_at=_now()))
         return info
 
@@ -230,6 +236,21 @@ def get_stats() -> dict:
             "SELECT (SELECT count(*) FROM profiles) AS users, (SELECT count(*) FROM location_reports) AS logs,"
             " (SELECT count(*) FROM emergency_photos WHERE delete_requested_at IS NULL) AS photos")).one()
     return {"totalUsers": row.users, "totalAccidentLogs": row.logs, "totalPhotos": row.photos, "lastUpdated": _now().isoformat()}
+
+
+def forget_locations(days: int, *, apply: bool) -> int:
+    """Delete accident locations older than this. Returns how many there are."""
+    old = "FROM location_reports WHERE created_at < now() - make_interval(days => :days)"
+    with writing() as connection:
+        if apply:
+            return connection.execute(text(f"DELETE {old}"), {"days": days}).rowcount
+        return connection.execute(text(f"SELECT count(*) {old}"), {"days": days}).scalar_one()
+
+
+def ping() -> None:
+    """Fail if the database or its tables cannot be used."""
+    with reading() as connection:
+        connection.execute(text("SELECT notice_version FROM profiles LIMIT 1"))
 
 
 def count_write(key: str, seconds: int) -> int:

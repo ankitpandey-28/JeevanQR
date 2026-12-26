@@ -2,20 +2,21 @@
 # Core dependencies
 
 # Web framework
-fastapi==0.115.12
-uvicorn[standard]==0.34.2
+fastapi==0.168.5
+starlette==1.11.2
+uvicorn[standard]==0.58.0
 
 # Settings management
-pydantic-settings==2.9.1
+pydantic-settings==2.16.4
 
 # QR code generation
-qrcode[pil]==8.0
+qrcode[pil]==8.3.1
 
 # Image processing (required by qrcode[pil])
-Pillow==11.2.1
+Pillow==13.0.0
 
 # Multipart form data (required by FastAPI for file uploads)
-python-multipart==0.0.20
+python-multipart==0.0.37
 
 # PostgreSQL
 SQLAlchemy==2.0.59
@@ -23,6 +24,6 @@ psycopg[binary]==3.3.11
 alembic==1.20.1
 
 # Testing
-pytest==9.1.1
+pytest==9.2.0
 # Used by the test client of FastAPI
-httpx==0.28.1
+httpx2==2.18.2

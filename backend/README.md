@@ -1,6 +1,6 @@
 # QR Emergency Alert System — FastAPI backend
 
-This repository contains the backend API for the JeevanQR emergency QR code system, implemented with Python and FastAPI. It provides user registration, self-contained base64url tokens, QR code generation, accident logging, photo uploads with one-time view links, and lightweight file-based persistence with serverless-friendly fallbacks.
+This repository contains the backend API for the JeevanQR emergency QR code system, implemented with Python and FastAPI. It provides user registration, self-contained base64url tokens, QR code generation, accident logging, photo uploads with one-time view links, and PostgreSQL storage, or JSON files for local development.
 
 Quick links
 - Run locally: `uvicorn app.main:app --reload --port 3000`
@@ -50,6 +50,7 @@ Configure environment variables in `.env` or your deployment environment. Key va
 - `VERCEL` / `VERCEL_URL` — provided by Vercel when deployed (used to detect serverless; `VERCEL_URL` is temporary and is never used in QR codes)
 - `TOKEN_SECRET` / `ALLOW_UNSIGNED_TOKENS` — QR signing, see `docs/SECURITY.md`
 - `RATE_LIMIT_PER_MINUTE` — writes per address and action (default `20`, `0` turns it off)
+- `DATABASE_URL`, `CLOUDINARY_*` — see `docs/DEPLOYMENT.md`
 - `DATA_DIR` — folder that holds `database/` and `uploads/` (default: project folder)
 - `NODE_ENV` — environment mode (e.g., `production`)
 
@@ -82,7 +83,7 @@ Detailed layout is preserved in the repository; routers are in `app/routers`, se
 
 ## Deployment
 
-The backend supports both traditional server deployment (using `uvicorn`/ASGI) and serverless platforms (Vercel). When deployed to Vercel the app will detect the environment using `VERCEL`/`VERCEL_URL` and adapt storage (in-memory fallback).
+The backend supports both traditional server deployment (using `uvicorn`/ASGI) and serverless platforms (Vercel). When deployed to Vercel the app will detect the environment using `VERCEL`/`VERCEL_URL` ; set `DATABASE_URL` there, because nothing else is stored.
 
 ## Contribution & CI
 - If you want CI, a simple GitHub Actions workflow can run `ruff` and `pytest` on push/PR. I can add a sample workflow on request.

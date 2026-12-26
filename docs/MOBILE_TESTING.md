@@ -35,6 +35,12 @@ phone works. Fill this in on real phones; until then every row is **NOT VERIFIED
 | 17 | Print QR codes with 1, 3, 6 and 10 contacts at sticker size and scan each | All open. Note the largest number that scans easily | | |
 | 18 | Tap Take Accident Photo, then Cancel while the browser is still asking | Camera stays off and the button comes back | | |
 | 19 | With PostgreSQL and the Cloudinary secret: take a photo of a wall from a test QR, then delete that QR | Scan says deleted, and the photo is gone from the Media Library | | |
+| 20 | With the Cloudinary secret: read the text after an upload, then open the link on another phone | "for 7 days", and the link starts with this site's address, not cloudinary.com | | |
+| 21 | Tap Generate without the privacy box, then with it | First a message, then the QR | | |
+| 22 | Enlarge the scan page with two fingers | It enlarges | | |
+
+On **Android**, scan with the camera app or Google Lens and open the link in Chrome. On **iPhone**, scan with the Camera
+app, which opens Safari. A link opened inside another app, such as WhatsApp, may block the camera: open it in the browser.
 
 Tested by / date / phone model / browser version:
 
