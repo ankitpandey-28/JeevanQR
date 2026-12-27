@@ -41,6 +41,8 @@ vercel env add CLOUDINARY_API_SECRET preview --sensitive
 vercel                                          # without --prod: a preview
 ```
 
+- Shorter, for the branch `neon-setup`: `vercel login`, then `python scripts/set-preview-variables.py`. It copies the values of the test branch
+  from `backend/.env`, only for Preview, and shows none of them. Then deploy the branch again.
 - Choose only **Preview** for these. The addresses in `.env.local` are **production**: never use them here.
 - `SITE_URL` is not needed on a preview: it uses its own address, so its QR codes open the preview. They stop working with it,
   so never print them for real people.

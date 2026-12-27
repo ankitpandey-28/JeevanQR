@@ -2,15 +2,15 @@
 
 27 December 2026. Status words: PASS, FIXED, FAIL, BLOCKED, NOT VERIFIED.
 
-**Result: the preview is NOT deployed. BLOCKED:** nobody is signed in to Vercel on this computer, in the command line or in Chrome.
-Everything that does not need an account is done, and the preview check was rehearsed. **JeevanQR is not ready for production.**
+**Result: the preview is deployed, but without a database or Cloudinary, so it is not tested in full.** Its variables hold passwords, which
+only the owner may enter. **JeevanQR is not ready for production.**
 
 ## 1. Git
 
 | | |
 |---|---|
-| Working branch | `neon-setup`, only on this computer, based on `main` at `463b742` |
-| Commits of its own | None. All changes are uncommitted and wait for approval |
+| Working branch | `neon-setup`, on GitHub, based on `main` at `463b742`; not merged |
+| Deployed commit | `451fc15` |
 | On GitHub | `main` (`463b742`), `postgresql-integration`, `jeevanqr-security-and-bug-fixes`; both are fully in `main` |
 | Secrets, database files, real people | PASS: none among the changes. `.env`, `.env.local` and `.neon` are ignored |
 | Automatic deployment | Off for `main` and every development branch, in `vercel.json` |
@@ -21,13 +21,23 @@ Everything that does not need an account is done, and the preview check was rehe
 |---|---|
 | Live site | Still version `6e6a3a6`; `/api/health` answers 404 because that version has none |
 | GitHub sends deployments to this project | PASS, seen in GitHub's deployment list. **Two more projects, `jeevanqr` and `jeevan-qr-main`, deploy the same repository** |
-| Function region Singapore, routes, security headers | PASS in `vercel.json`; NOT VERIFIED on Vercel |
-| Owner, production branch, variables, Deployment Protection | BLOCKED: needs the login |
+| Connected repository, live commit `6e6a3a6` on `main` | PASS, seen in Vercel |
+| Variables | PASS: none for any environment, so `TOKEN_SECRET` is not set either |
+| Pushing the branch starts no deployment | PASS |
+| Security headers; private files and `/docs` not served | PASS on the preview |
+| Function region Singapore | Set in `vercel.json`; NOT VERIFIED |
 
 ## 3 and 4. Preview address and commit
 
-None. FIXED on the way: our own code refused a preview's address as `SITE_URL`, so no QR could have been made there. A preview now uses its own
-address without any setting; the live site still refuses temporary ones.
+Commit `451fc15`, made by hand in `jeevan-qr-5tb1` only: https://jeevan-qr-5tb1-qmxkun85x-ankitpandey-28s-projects.vercel.app
+
+| Check | Status |
+|---|---|
+| Pages open | PASS. Anyone with the address can open it, without a Vercel login |
+| Database | **BLOCKED**: `storage: none`. `check_preview.py` stopped there and wrote nothing |
+| Storing, scanning, photos, deletion on Vercel | BLOCKED until the variables are set |
+
+FIXED on the way: our own code refused a preview's address as `SITE_URL`. A preview now uses its own; the live site still refuses temporary ones.
 
 ## 5. Neon test branch
 
@@ -41,7 +51,7 @@ a different database: it stopped and wrote nothing.
 |---|---|
 | A file that is no picture | PASS, refused |
 | Public preset accepts only JPEG | **FAIL**: it accepted a PNG, into no folder. Change the preset |
-| Signed upload, protected viewing, no replacing, wrong type, deletion | BLOCKED: needs the API secret. `python manage.py check-cloudinary` does it all |
+| Signed upload, protected viewing, no replacing, wrong type, deletion | BLOCKED: needs the API secret. The Cloudinary login in Chrome is a different account (`n5vwxjef`), not `dxnr97voo`. `python manage.py check-cloudinary` does it all |
 
 Retry, double tap, ended link and failure: PASS with stand-ins. A photo that cannot be protected is never sent without the helper's consent: PASS.
 One grey test picture stayed in the account: `rfc6bhth0pr1h3k3rrrx`. Details: [CLOUDINARY_SECURITY.md](CLOUDINARY_SECURITY.md).
@@ -93,7 +103,7 @@ Android, iPhone, stickers: NOT VERIFIED. The checklist has 35 rows: [MOBILE_TEST
 
 ## 15. Speed
 
-Vercel to Neon: **NOT VERIFIED**, no preview. From this computer to Singapore: scan 357 ms median, with 20 at once 527 ms, no errors.
+Vercel to Neon: **NOT VERIFIED**, the preview has no database yet. From this computer to Singapore: scan 357 ms median, with 20 at once 527 ms, no errors.
 This says nothing about Vercel.
 
 ## 16. Security review
@@ -112,7 +122,7 @@ deletion, file paths, upload type, rate limit, logs: no finding. CSRF does not a
 
 ## Before production
 
-1. Preview deployed and `check_preview.py` without a failure
+1. Preview with its variables, and `check_preview.py` without a failure
 2. Cloudinary secret set, preset restricted, `check-cloudinary` PASS
 3. Decision on the older QR codes
 4. Phone and sticker checklist
