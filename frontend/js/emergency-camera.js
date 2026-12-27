@@ -235,8 +235,9 @@ class EmergencyCameraService {
   /**
    * Upload the photo and get its link. The photo is kept if this fails, so it
    * can be called again; a photo that is already uploaded is not sent twice.
+   * A public link is used only with allowPublic, after the person agreed to it.
    */
-  uploadPhoto(token, patientName) {
+  uploadPhoto(token, patientName, { allowPublic = false } = {}) {
     if (!this.photoData) return Promise.reject(new Error('No photo data to upload'));
     if (this.uploadResult) return Promise.resolve(this.uploadResult);
     if (this.uploading) return this.uploading;
@@ -244,7 +245,7 @@ class EmergencyCameraService {
     const config = this.getCloudinaryConfig();
     const photo = this.photoData;
     const uploading = (config
-      ? this.uploadProtected(token, config).then(result => result || this.uploadPhotoToCloudinary(config))
+      ? (allowPublic ? this.uploadPhotoToCloudinary(config) : this.uploadProtected(token, config))
       : this.uploadPhotoToBackend(token, patientName)
     ).then(result => {
       if (this.photoData === photo) this.uploadResult = result;
@@ -275,13 +276,12 @@ class EmergencyCameraService {
   /**
    * Upload so that only this site can show the photo. The server allows each
    * upload; its secret never comes here.
-   * @returns {Promise<Object|null>} null if this site or Cloudinary does not
-   *   offer it. The photo is then uploaded with a public link: in an accident
-   *   that is better than no photo, and the page says so.
+   * If this site or Cloudinary does not offer it, the error has needsConsent:
+   * the page then asks before the photo gets a public link.
    */
   async uploadProtected(token, { cloudName }) {
     const ticket = await this.getUploadTicket(token);
-    if (!ticket || ticket.url !== `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`) return null;
+    if (!ticket || ticket.url !== `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`) throw this.noProtection();
 
     const formData = new FormData();
     Object.entries(ticket.fields).forEach(([name, value]) => formData.append(name, value));
@@ -289,10 +289,16 @@ class EmergencyCameraService {
     const { response, result } = await this.postForm(ticket.url, formData);
     if (!response.ok || result.public_id !== ticket.fields.public_id || result.type !== 'authenticated' || result.bytes === 0) {
       console.warn('Protected upload was refused:', response.status);
-      return null;
+      throw this.noProtection();
     }
     const link = window.location.origin + ticket.viewPath;
     return { success: true, photoUrl: link, secureUrl: link, linkDays: ticket.linkDays };
+  }
+
+  noProtection() {
+    const error = new Error('The photo was not sent: it cannot be protected right now. Try again, or send it with a public link. फोटो नहीं भेजी गई: अभी इसे सुरक्षित नहीं किया जा सकता। फिर कोशिश करें, या सार्वजनिक लिंक से भेजें।');
+    error.needsConsent = true;
+    return error;
   }
 
   async getUploadTicket(token) {

@@ -6,13 +6,14 @@
 
 | Check | Result |
 |---|---|
-| Python: `python -m pytest -q` | PASS, 260 of 260 with a real PostgreSQL 17 on this computer. Without one, 189 run and the PostgreSQL file is skipped |
-| JavaScript: `node --test tests/*.cjs` | PASS, 59 of 59 |
+| Python: `python -m pytest -q` | PASS, 289 of 289 with a real PostgreSQL 17 on this computer. Of the 96 database tests, 93 pass on Neon in Singapore over its pooled address and 3 are skipped there (backup, checked with the real commands instead). Without a database, 193 run and the PostgreSQL file is skipped |
+| JavaScript: `node --test tests/*.cjs` | PASS, 61 of 61 |
 | Browser: create a QR, scan, open camera, delete, scan again (Edge, stand-in camera) | PASS |
 | 8 pages at 320, 375, 390, 430, 768 and 1280 px, with 20 contacts and very long names: nothing cut off, buttons at least 44 px high | PASS, 48 of 48 |
 | Database upgrade from `0001` to `0002` with 500 profiles | PASS, unchanged |
 | Backup with `pg_dump`, restore into a new database, scan and delete there | PASS, same counts, a deleted QR stayed deleted |
-| Known vulnerabilities (pip-audit) | One open: Pillow CVE-2026-137940, no fixed version |
+| Known vulnerabilities (OSV database for the 53 Python packages; npm audit) | Python: one open, Pillow CVE-2026-137940, no fixed version on PyPI. Node: none |
+| A photo that cannot be protected is not sent before the helper agrees (Edge, Cloudinary blocked) | PASS |
 | Real `database/` and `uploads/` unchanged by the tests | PASS |
 
 These use a stand-in camera, uploads, GPS and WhatsApp windows. They check the logic, not real phones.
@@ -34,9 +35,12 @@ One server process and a local PostgreSQL, 6 seconds each. The network, Vercel a
 
 | Check | Result |
 |---|---|
-| Neon, its pooled address, and the delay after sleep | **NOT VERIFIED**: no Neon database yet |
+| Neon Singapore, `test` branch: register, scan, server restart, delete, forged code | PASS |
+| First scan after a server start, measured from India, 3 runs each | Before: 3.1 to 3.4 s. After: 1.9 s at once, 0.4 s when the server had run for 3 seconds |
+| Scan while the Neon database is asleep, 3 runs | PASS, 1.7 to 2.0 s |
 | Protected upload, showing it and its deletion at Cloudinary | **NOT VERIFIED**: needs the API secret. The signatures equal those of Cloudinary's own library |
-| Neon backup and restore | **NOT VERIFIED** |
+| Scans at once from this computer: 1, 10, 25 | PASS, no errors, median 347, 238 and 539 ms |
+| Neon: `manage.py backup` and `restore`, and a branch from an earlier moment | PASS on the `test` branch, invented data |
 | Deleting a real photo from Cloudinary | **NOT VERIFIED**: needs the API secret; tests use a stand-in |
 | Real upload of one 64x48 test JPG with preset `jeevanqr_unsigned` | PASS, `node scripts/check-cloudinary.cjs` |
 | `secure_url` is `https`, on `res.cloudinary.com/dxnr97voo/image/upload/` | PASS |

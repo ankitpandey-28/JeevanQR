@@ -8,6 +8,7 @@ uvicorn[standard]==0.58.0
 
 # Settings management
 pydantic-settings==2.16.4
+python-dotenv==1.2.5
 
 # QR code generation
 qrcode[pil]==8.3.1

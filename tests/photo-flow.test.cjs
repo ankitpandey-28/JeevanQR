@@ -93,6 +93,7 @@ async function scanPage(options = {}) {
     console: { log() {}, warn() {}, error() {} },
     setTimeout: (run, ms) => { if (ms < 1000 || (ms === 3000 && page.retry) || (ms >= 12000 && ms <= 30000 && page.gps === 'waiting')) setImmediate(run); }, // never fires the upload timeout
   });
+  page.prepare?.(document.getElementById);
   for (const file of ['whatsapp', 'emergency-camera', 'location-sharing', 'scan']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend/js', `${file}.js`), 'utf8'), context);
   }
@@ -103,7 +104,13 @@ async function scanPage(options = {}) {
   page.status = () => page.el('cameraStatus').textContent;
   page.hidden = id => page.el(id).classList.contains('hidden');
   page.open = () => page.el('cameraBtn').click();
-  page.capture = () => page.el('captureBtn').click();
+  page.el('photoPublicBtn').classList.add('hidden'); // as in scan.html
+  page.agree = () => page.el('photoPublicBtn').click();
+  // Most tests are about what follows, so the person agrees to a public link
+  page.capture = async () => {
+    await page.el('captureBtn').click();
+    if (!page.refuse && !page.hidden('photoPublicBtn')) await page.agree();
+  };
   page.live = () => page.streams.filter(stream => stream.track.readyState === 'live').length;
   page.goOnline = () => { events.online(); return flush(); };
   page.hide = () => { document.hidden = true; events.visibilitychange(); };
@@ -196,7 +203,7 @@ test('cancel and leaving the page turn the camera off', async () => {
   assert.equal(page.hidden('cameraBtn'), false);
 });
 
-test('a failed upload keeps the photo; Retry sends the same one, then never again', async () => {
+test('a failed upload keeps the photo; sending again sends the same one, then never again', async () => {
   const failures = [
     () => { throw new Error('network'); },
     () => ({ ok: false, status: 400, json: async () => ({ error: { message: 'Upload preset not found' } }) }),
@@ -209,12 +216,12 @@ test('a failed upload keeps the photo; Retry sends the same one, then never agai
   assert.match(page.status(), /your photo is kept/);
   assert.equal(page.hidden('photoRetryBtn'), false);
   assert.equal(page.hidden('photoResult'), false);
-  await page.el('photoRetryBtn').click();
+  await page.el('photoPublicBtn').click();
   assert.match(page.status(), /Upload preset not found/);
-  await Promise.all([page.el('photoRetryBtn').click(), page.el('photoRetryBtn').click()]); // double tap
+  await Promise.all([page.el('photoPublicBtn').click(), page.el('photoPublicBtn').click()]); // double tap
   assert.equal(page.uploads.length, 3);
   assert.equal(page.uploads[0].fields.file, page.uploads[2].fields.file);
-  await page.el('photoRetryBtn').click();
+  await page.el('photoPublicBtn').click();
   assert.equal(page.uploads.length, 3);
   assert.equal(page.hidden('photoRetryBtn'), true);
 });
@@ -365,6 +372,15 @@ test('an unanswered location question does not block location sharing for ever',
   assert.equal(page.el('locationBtn').disabled, false);
 });
 
+test('an older QR that nobody can confirm shows a warning, a confirmed one does not', async () => {
+  const contacts = [{ name: 'Sunita', phoneEncoded: btoa('9876543210') }];
+  for (const verified of [false, true, undefined]) {
+    const page = await scanPage({ prepare: el => el('olderQr').classList.add('hidden'), details: () => ({ ok: true, json: async () => ({ fullName: 'Ravi', bloodGroup: 'B+', emergencyContacts: contacts, governmentHelplines: [], verified }) }) });
+    assert.equal(page.hidden('olderQr'), verified !== false);
+    assert.equal(page.el('personName').textContent, 'Ravi'); // the details are shown in any case
+  }
+});
+
 test('long names wrap and buttons are big enough to tap', () => {
   const css = fs.readFileSync(path.join(__dirname, '../frontend/css/styles.css'), 'utf8');
   assert.match(css, /body\s*{[^}]*overflow-wrap: anywhere/);
@@ -426,19 +442,41 @@ test('a protected photo is shared only through our own link', async () => {
   assert.doesNotMatch(message, /cloudinary/);
 });
 
-test('if protection is not possible the photo still goes out, and the page says the link is public', async () => {
+test('if protection is not possible nothing is sent until the person agrees to a public link', async () => {
   const refused = n => (n === 1 ? { ok: false, status: 401, json: async () => ({}) }
     : { ok: true, status: 200, json: async () => ({ secure_url: PHOTO_URL, resource_type: 'image' }) });
   for (const [options, uploads] of [
-    [{ ticket: TICKET, reply: refused }, 2],
-    [{ ticket: new Error('offline') }, 1],
-    [{ ticket: { ...TICKET, url: 'https://evil.example/upload' } }, 1],
+    [{ ticket: TICKET, reply: refused }, 1],
+    [{ ticket: new Error('offline') }, 0],
+    [{ ticket: { ...TICKET, url: 'https://evil.example/upload' } }, 0],
+    [{}, 0], // no Cloudinary secret on the server
   ]) {
-    const page = await scanPage(options);
+    const page = await scanPage({ ...options, refuse: true });
     await page.open();
     await page.capture();
     assert.equal(page.uploads.length, uploads);
+    assert.ok(page.uploads.every(({ fields }) => !fields.upload_preset));
+    assert.match(page.status(), /not sent/);
+    assert.equal(page.el('photoStatus').textContent, '');
+    assert.equal(page.hidden('photoShareActions'), true);
+    assert.equal(page.hidden('photoRetryBtn'), false);
+    assert.equal(page.hidden('photoPublicBtn'), false);
+
+    await page.agree();
+    assert.equal(page.uploads.length, uploads + 1);
     assert.ok(page.uploads.every(({ url }) => url.startsWith('https://api.cloudinary.com/v1_1/dxnr97voo/')));
     assert.match(page.el('photoStatus').textContent, /Anyone who has the link/);
+    assert.equal(page.hidden('photoPublicBtn'), true);
   }
+});
+
+test('Retry tries the protected upload again, never the public one', async () => {
+  const page = await scanPage({ ticket: TICKET, refuse: true, reply: n => (n === 1 ? { ok: false, status: 500, json: async () => ({}) } : kept()) });
+  await page.open();
+  await page.capture();
+  await page.el('photoRetryBtn').click();
+  assert.equal(page.uploads.length, 2);
+  assert.ok(page.uploads.every(({ fields }) => !fields.upload_preset));
+  assert.match(page.el('photoStatus').textContent, /for 7 days/);
+  assert.equal(page.hidden('photoPublicBtn'), true);
 });

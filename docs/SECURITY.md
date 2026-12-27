@@ -1,6 +1,6 @@
 # Security and privacy
 
-What protects people's data today, what does not, and the plan for QR codes that can be switched off everywhere.
+What protects people's data today, and what does not.
 
 ## What the QR contains
 
@@ -27,6 +27,7 @@ The only remedy is to destroy the printed QR and make a new one.
 | Accident photos | With the Cloudinary secret and PostgreSQL: signed upload of one JPEG, shown only through this site for 7 days, and the link stops at once when the QR is deleted |
 | Consent | Unticked box, and the accepted notice version is stored |
 | Cloudinary links | Only `https` image links from the site's own account are shared |
+| HTTPS | Vercel sends a two-year rule for the site and its subdomains; other servers get a two-year rule from the app |
 | Browser | Content Security Policy, no framing, no referrer, camera and location only for this site |
 | Logs | No names, coordinates or tokens in the app's own messages |
 | Data files | Written completely or not at all; a damaged file is set aside, never overwritten |
@@ -42,8 +43,8 @@ The only remedy is to destroy the printed QR and make a new one.
 5. **Old QR codes without a delete code** can be switched off only by the operator: `python manage.py revoke LINK`.
    Check first that the person asking is the owner.
 6. **There are no accounts.** Whoever has the delete code is treated as the owner. A lost code cannot be replaced.
-7. **Some photos have public links that do not end,** if the secret is not set, the QR is an old one that is not in the
-   database, or the protected upload fails: then the photo goes out with a public link, and the page says so.
+7. **A photo can have a public link that does not end,** if it cannot be protected and the helper agrees to that. Until then it is
+   not sent. See [CLOUDINARY_SECURITY.md](CLOUDINARY_SECURITY.md).
    **Some photos are not deleted:** those taken before this version, those whose record did not reach the server, all
    of them if the Cloudinary secret is not set, and copies in WhatsApp or in Cloudinary's own backups.
 8. **Database backups** keep deleted data until they expire.
@@ -58,10 +59,7 @@ The only remedy is to destroy the printed QR and make a new one.
 See [PRIVACY.md](PRIVACY.md). Still open: the contact person in the notice, a way for the listed contacts to object,
 retention periods, and a legal review.
 
-## Moving printed QR codes to the new kind
+## More
 
-1. **Now.** Every new QR is the new kind. All old ones keep opening. Keep `ALLOW_UNSIGNED_TOKENS=true` if any were
-   printed, and import the JSON data if there is any.
-2. **Replace.** Ask owners to make a new QR, destroy the old one, and switch it off with its delete code.
-3. **Close.** Turn `ALLOW_UNSIGNED_TOKENS` off only after a date that was announced well ahead. Even then the page keeps
-   the 112 button.
+[QR_SECURITY.md](QR_SECURITY.md), [moving older printed QR codes](LEGACY_QR_MIGRATION.md), [photos](CLOUDINARY_SECURITY.md),
+[backups](BACKUP_AND_RECOVERY.md), [incidents](INCIDENT_RESPONSE.md), and the open findings in [FINAL_AUDIT_REPORT.md](FINAL_AUDIT_REPORT.md).

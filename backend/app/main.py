@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -6,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app import storage
 from app.config import settings
 from app.db.engine import StorageUnavailable
 from app.middleware.error_handler import (
@@ -38,7 +40,11 @@ async def lifespan(app: FastAPI):
             get_site_url('')
         except SiteUrlError as error:
             logger.error('QR codes cannot be created: %s', error)
+    # In the background: the page with the 112 button must not wait for the database
+    warming = asyncio.create_task(storage.warm_up()) if settings.uses_postgres else None
     yield
+    if warming:
+        warming.cancel()
 
 
 app = FastAPI(

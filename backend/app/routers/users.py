@@ -19,7 +19,7 @@ WRONG_CODE = 'Wrong QR link or delete code. QR लिंक या डिली�
 
 @router.get('/api/users/{token}/public', summary="Get public user info", description="Retrieve public user information including name, blood group, base64-encoded emergency contacts, and government helplines.")
 async def get_public_user(token: str):
-    status, user = await storage.find(token)
+    status, user, verified = await storage.find(token)
     if status == 'revoked':
         return JSONResponse(content={'error': 'The owner has deleted this QR code. इस QR कोड को इसके मालिक ने हटा दिया है।'}, status_code=410)
     if not user:
@@ -32,7 +32,8 @@ async def get_public_user(token: str):
             {'name': c['name'], 'phoneEncoded': encode_base64(c['phone'])}
             for c in user['emergencyContacts']
         ],
-        'governmentHelplines': user.get('governmentHelplines', [])
+        'governmentHelplines': user.get('governmentHelplines', []),
+        'verified': verified
     }
 
 @router.post('/api/users/{token}/location', summary="Log accident location", description="Log an accident location report for the given user. All fields are optional.")

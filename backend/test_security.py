@@ -133,7 +133,15 @@ class TestHeaders:
 
     def test_vercel_sends_the_same_headers(self):
         config = json.loads((Path(__file__).parent.parent / "vercel.json").read_text(encoding="utf-8"))
-        assert config["routes"][0] == {"src": "/(.*)", "headers": security.SECURITY_HEADERS, "continue": True}
+        # Vercel adds its own, stronger Strict-Transport-Security; one of ours would replace it
+        ours = {name: value for name, value in security.SECURITY_HEADERS.items() if name != "Strict-Transport-Security"}
+        assert config["routes"][0] == {"src": "/(.*)", "headers": ours, "continue": True}
+
+    def test_vercels_https_rule_is_not_replaced(self, monkeypatch):
+        monkeypatch.setattr(settings, "VERCEL", "1")
+        headers = client.get("/api/stats").headers
+        assert "strict-transport-security" not in headers
+        assert headers["x-frame-options"] == "DENY"
 
     def test_other_sites_cannot_send_credentials(self):
         assert "access-control-allow-credentials" not in client.get("/api/stats", headers={"Origin": "https://evil.example"}).headers

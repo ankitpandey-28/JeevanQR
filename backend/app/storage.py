@@ -19,7 +19,7 @@ from app.db import repository
 from app.db.engine import StorageUnavailable
 from app.db.repository import hash_text as sha256
 from app.services import cloudinary_service
-from app.services.token_service import decode_user_token, token_fingerprint
+from app.services.token_service import decode_user_token, is_signed, token_fingerprint
 from app.services.user_lookup import find_user
 
 logger = logging.getLogger(__name__)
@@ -33,6 +33,8 @@ _OPAQUE_TOKEN = re.compile(r"v2\.[A-Za-z0-9_-]{22}")
 class Found(NamedTuple):
     status: str  # active, revoked or unknown
     user: dict | None = None
+    # False for an older QR that anybody could have made: nothing here proves who did
+    verified: bool = True
 
 
 def is_opaque(token: str) -> bool:
@@ -71,7 +73,8 @@ async def find(token: str) -> Found:
         return Found("revoked")
     if not settings.uses_postgres:
         user = find_user(token)
-        return Found("active", user) if user else Found("unknown")
+        known = is_signed(token) or database.get_user(token) is not None
+        return Found("active", user, known) if user else Found("unknown")
     if is_opaque(token) and not _OPAQUE_TOKEN.fullmatch(token):
         return Found("unknown")
 
@@ -85,9 +88,9 @@ async def find(token: str) -> Found:
         # more than checking whether it was switched off: they can be read from
         # the QR without this site anyway.
         logger.error("[DB] Showed an old QR code without checking whether it was deleted")
-        return Found("active", old_user)
+        return Found("active", old_user, is_signed(token))
     if status == "unknown" and old_user:
-        return Found("active", old_user)
+        return Found("active", old_user, is_signed(token))
     return Found(status, user)
 
 
@@ -190,6 +193,14 @@ async def check() -> str:
         await _read(repository.ping)
         return "postgresql"
     return "none" if settings.is_serverless else "json"
+
+
+async def warm_up() -> None:
+    """Connect before the first scan, so that it does not have to wait for that."""
+    try:
+        await _read(repository.ping)
+    except StorageUnavailable:
+        pass  # Already in the log. The first request tries again.
 
 
 async def count_write(key: str, seconds: int) -> int:

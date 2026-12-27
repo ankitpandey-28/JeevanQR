@@ -172,6 +172,18 @@ def _import_photo(connection: Connection, item: tuple) -> tuple[str, str]:
     return ("imported" if added else "skipped"), ""
 
 
+def keep_older(token: str, details: dict, manage_key: str) -> str:
+    """Store the details of an older QR, so that it counts as known. Returns added, active or revoked."""
+    user = _checked_user(details)
+    with writing() as connection:
+        known = _qr(connection, token)
+        if known:
+            return known.status
+        repository.add_user(connection, user, lookup_hash=token_fingerprint(token), kind="legacy", action="imported",
+                            delete_key_hash=repository.hash_text(manage_key), created_at=_time(details.get("createdAt")))
+    return "added"
+
+
 def import_json(folder: Path, *, apply: bool) -> Report:
     """Import everything in one transaction. Without apply, it is undone at the end."""
     data, report = read_files(folder), Report()

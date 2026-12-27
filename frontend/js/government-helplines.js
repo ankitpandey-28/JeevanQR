@@ -33,7 +33,7 @@
   const API_BASE = window.API_BASE || '';
 
   // Change this together with the text in privacy.html
-  const NOTICE_VERSION = '2026-12-27';
+  const NOTICE_VERSION = '2026-12-27.2';
 
   /**
    * Show error message

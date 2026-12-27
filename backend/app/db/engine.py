@@ -4,6 +4,7 @@ Neon's pooled address runs PgBouncer in transaction mode, so nothing here may
 depend on session state: limits are set with SET LOCAL inside a transaction.
 """
 
+import hashlib
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -39,6 +40,18 @@ def database_url(raw: str) -> URL:
     return url
 
 
+def same_place(raw: str) -> tuple[str, int, str | None]:
+    """Where a database is. Neon's pooled and direct addresses are the same one."""
+    url = database_url(raw)
+    host = "localhost" if url.host in _LOCAL_HOSTS else url.host.replace("-pooler.", ".", 1).lower()
+    return host, url.port or 5432, url.database
+
+
+def database_mark() -> str:
+    """Tells databases apart without showing their address."""
+    return hashlib.sha256(repr(same_place(settings.DATABASE_URL or "")).encode()).hexdigest()[:12]
+
+
 def make_engine(raw: str) -> Engine:
     return create_engine(
         database_url(raw),
@@ -47,6 +60,10 @@ def make_engine(raw: str) -> Engine:
         pool_timeout=4,
         pool_pre_ping=True,  # Neon closes connections when it goes to sleep
         pool_recycle=240,
+        # Each message to a distant database takes long, so a new connection sends few:
+        # no BEGIN around single reads, and no search for a data type we do not use.
+        isolation_level="AUTOCOMMIT",
+        use_native_hstore=False,
         hide_parameters=True,  # Keeps names and numbers out of error messages
         connect_args={
             "connect_timeout": 5,
@@ -77,12 +94,12 @@ def _reported() -> Iterator[None]:
 def reading() -> Iterator[Connection]:
     """One query without a transaction, to keep scans fast."""
     with _reported(), get_engine().connect() as connection:
-        yield connection.execution_options(isolation_level="AUTOCOMMIT")
+        yield connection
 
 
 @contextmanager
 def writing() -> Iterator[Connection]:
     """A transaction: everything inside is saved, or nothing is."""
-    with _reported(), get_engine().begin() as connection:
+    with _reported(), get_engine().connect() as connection, connection.execution_options(isolation_level="READ COMMITTED").begin():
         connection.execute(text("SELECT set_config('statement_timeout', '5s', true), set_config('lock_timeout', '4s', true)"))
         yield connection

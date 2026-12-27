@@ -4,7 +4,7 @@ Protected photos: this server signs each upload and chooses the name. Cloudinary
 gives such a photo to nobody without a signature, so it is shown only through
 this site, which can stop the link and delete the photo.
 
-Public photos are the way out if that fails, because a photo in an accident must
+Public photos are used only if that fails and the helper agrees: a photo in an accident must
 not depend on it. The browser then has to tell this server which photo
 belongs to which QR. Anyone could claim somebody else's photo and then delete
 it with their own QR. Cloudinary signs its upload answers with the API secret,

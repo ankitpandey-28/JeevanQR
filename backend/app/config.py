@@ -5,7 +5,7 @@ Environment variables:
   PORT            - Server port (default: 3000)
   ALLOWED_ORIGIN  - CORS origin restriction (optional)
   SITE_URL        - Permanent site address used in QR codes (required on a public site outside Vercel)
-  VERCEL_URL      - Temporary deployment address (auto-set by Vercel, never used in QR codes)
+  VERCEL_URL, VERCEL_BRANCH_URL - Temporary addresses (auto-set by Vercel, used in QR codes only on a preview)
   VERCEL_PROJECT_PRODUCTION_URL - Permanent address (auto-set by Vercel, used in QR codes if SITE_URL is not set)
   VERCEL_ENV      - production, preview or development (auto-set by Vercel)
   VERCEL          - Set by Vercel when running in serverless
@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     ALLOWED_ORIGIN: str | None = None
     SITE_URL: str | None = None
     VERCEL_URL: str | None = None
+    VERCEL_BRANCH_URL: str | None = None
     VERCEL_PROJECT_PRODUCTION_URL: str | None = None
     VERCEL_ENV: str | None = None
     VERCEL: str | None = None
@@ -78,6 +79,11 @@ class Settings(BaseSettings):
         if self.VERCEL is not None:
             return self.VERCEL_ENV != "development"
         return self.NODE_ENV == "production"
+
+    @property
+    def is_preview(self) -> bool:
+        """True on a Vercel preview, which is only for tests."""
+        return self.VERCEL is not None and self.VERCEL_ENV == "preview"
 
     @property
     def BASE_DIR(self) -> Path:

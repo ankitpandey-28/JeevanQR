@@ -69,6 +69,7 @@
   const capturedPhoto = document.getElementById('capturedPhoto');
   const photoStatus = document.getElementById('photoStatus');
   const photoRetryBtn = document.getElementById('photoRetryBtn');
+  const photoPublicBtn = document.getElementById('photoPublicBtn');
   const photoShareActions = document.getElementById('photoShareActions');
   const photoShareStartBtn = document.getElementById('photoShareStartBtn');
   const photoShareDashboard = document.getElementById('photoShareDashboard');
@@ -129,6 +130,7 @@
       patientData = data;
       loadErrorEl.classList.add('hidden');
       locationBtn.disabled = false;
+      if (data.verified === false) document.getElementById('olderQr').classList.remove('hidden');
 
       personNameEl.textContent = data.fullName;
       personBloodEl.textContent = 'Blood Group: ' + data.bloodGroup;
@@ -432,13 +434,15 @@
 
   /**
    * Upload the captured photo. If it fails the photo stays, with a Retry button.
+   * A public link is made only after a tap on the button that says so.
    */
-  async function uploadCurrentPhoto() {
+  async function uploadCurrentPhoto({ allowPublic = false } = {}) {
     const photo = cameraService.photoData;
     photoRetryBtn.classList.add('hidden');
+    photoPublicBtn.classList.add('hidden');
     cameraStatus.textContent = 'Uploading photo... फोटो अपलोड हो रहा है...';
     try {
-      const uploadResult = await cameraService.uploadPhoto(token, patientData.fullName);
+      const uploadResult = await cameraService.uploadPhoto(token, patientData.fullName, { allowPublic });
       rememberPhoto(uploadResult.record);
       if (cameraService.photoData !== photo) return; // A newer photo replaced this one
 
@@ -456,6 +460,7 @@
       console.error('Photo upload error:', error);
       cameraStatus.textContent = `❌ ${error.message}`;
       photoRetryBtn.classList.remove('hidden');
+      if (error.needsConsent || allowPublic) photoPublicBtn.classList.remove('hidden');
     }
   }
 
@@ -724,7 +729,8 @@
   captureBtn.addEventListener('click', handleCapturePhoto);
   cancelCameraBtn.addEventListener('click', handleCancelCamera);
   nativeCameraBtn.addEventListener('click', handleNativeCamera);
-  photoRetryBtn.addEventListener('click', uploadCurrentPhoto);
+  photoRetryBtn.addEventListener('click', () => uploadCurrentPhoto());
+  photoPublicBtn.addEventListener('click', () => uploadCurrentPhoto({ allowPublic: true }));
   photoShareStartBtn.addEventListener('click', handlePhotoShareStart);
   photoShareConfirmBtn.addEventListener('click', handlePhotoShareConfirm);
   photoShareCancelBtn.addEventListener('click', handlePhotoShareCancel);

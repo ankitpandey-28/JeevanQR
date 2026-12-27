@@ -57,5 +57,6 @@ simultaneous requests are safe.
 
 ## Connections
 
-Up to 10 per process, checked before use. Limits are set inside each transaction, because Neon's pooled address shares
+Up to 10 per process, checked before use. The first one is opened when the server starts, in the background, so the first
+scan does not wait for it. Single reads use no transaction; writes always do. Limits are set inside each transaction, because Neon's pooled address shares
 connections between clients. SSL is always required for a database on another computer.

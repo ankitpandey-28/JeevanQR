@@ -3,7 +3,8 @@
 A printed QR code cannot be changed, so it must hold the permanent address of
 the site. Vercel also gives every deployment its own temporary address
 (VERCEL_URL), which may ask for a Vercel login and never receives updates.
-That address must not end up in a QR code.
+That address must not end up in a QR code, except on a preview: its codes are
+only for tests, and must open the preview itself and not the live site.
 """
 
 import re
@@ -40,8 +41,10 @@ def get_site_url(request_url: str) -> str:
     """
     value = (settings.SITE_URL or "").strip()
     if not value and settings.VERCEL is not None and settings.is_public_site:
-        # Vercel sets this to the permanent address, on previews too
-        value = (settings.VERCEL_PROJECT_PRODUCTION_URL or "").strip()
+        if settings.is_preview:
+            value = (settings.VERCEL_BRANCH_URL or settings.VERCEL_URL or "").strip()
+        else:
+            value = (settings.VERCEL_PROJECT_PRODUCTION_URL or "").strip()
     if not value:
         if settings.is_public_site:
             raise SiteUrlError("SITE_URL is not set. Set it to the permanent address of this site.")
@@ -62,7 +65,7 @@ def get_site_url(request_url: str) -> str:
     if settings.is_public_site:
         if parts.scheme != "https" or host in _LOCAL_HOSTS:
             raise SiteUrlError("SITE_URL must be a public https:// address.")
-        if _is_temporary(host):
+        if _is_temporary(host) and not settings.is_preview:
             raise SiteUrlError("SITE_URL is a temporary Vercel deployment address. Use the permanent address.")
 
     return f"{parts.scheme}://{parts.netloc}"

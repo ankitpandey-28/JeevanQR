@@ -1,5 +1,19 @@
 # Change log
 
+## Not committed: branch `neon-setup`, 27 December 2026
+
+- Neon project in Singapore linked (`neon.ts`, two npm development tools), with `production` and `test` branches.
+- Faster first scan: fewer messages when a connection opens, and the server connects when it starts.
+- **Photos: if a photo cannot be protected it is no longer sent by itself.** The helper can agree to a public link.
+- `manage.py backup` and `manage.py restore`; `python-dotenv` is now listed in the requirements.
+- Vercel's own two-year HTTPS rule is no longer replaced by a shorter one.
+- Older QR codes that nobody can confirm show a warning. `manage.py keep LINK` puts one on the list of known ones.
+- Backups are encrypted; `scripts/schedule-backup.ps1` sets up a daily one.
+- On a Vercel preview, QR codes open the preview. `check_preview.py` and `manage.py check-cloudinary` test the real services.
+- Privacy notice `2026-12-27.2`: location permission, protected photos, complaints.
+- Unused Node packages removed: express, multer, body-parser, cors, qrcode, nodemon.
+- Automatic deployment off for this branch. New documents: final report, QR security, older QR codes, photos, backups, incidents.
+
 ## 27 December 2026, branch `production-readiness`
 
 Findings and reasons: [docs/AUDIT_REPORT.md](docs/AUDIT_REPORT.md)

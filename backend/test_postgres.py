@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -24,8 +25,8 @@ from alembic.config import Config
 from app import database, storage
 from app.config import settings
 from app.db import engine as db_engine
-from app.db import json_import, repository
-from app.db.engine import StorageUnavailable, database_url
+from app.db import backup, json_import, repository
+from app.db.engine import StorageUnavailable, database_url, make_engine
 from app.main import app
 from app.middleware import security
 from app.services import cloudinary_service
@@ -659,6 +660,9 @@ class TestProtectedPhotos:
 
 def test_health_check(monkeypatch):
     assert client.get("/api/health").json() == {"status": "ok", "storage": "postgresql"}
+    monkeypatch.setattr(settings, "VERCEL", "1")
+    monkeypatch.setattr(settings, "VERCEL_ENV", "preview")
+    assert client.get("/api/health").json()["database"] == db_engine.database_mark()
     use(monkeypatch, UNREACHABLE)
     assert client.get("/api/health").status_code == 503
 
@@ -677,3 +681,204 @@ def test_old_locations_are_deleted_only_when_asked():
     sql("UPDATE location_reports SET created_at = now() - interval '91 days' WHERE id = (SELECT id FROM location_reports LIMIT 1)")
     assert manage.forget_locations(90, apply=False) == 0 and count("location_reports") == 2
     assert manage.forget_locations(90, apply=True) == 0 and count("location_reports") == 1
+
+
+class TestConnections:
+    def test_reads_have_no_transaction_and_writes_do(self):
+        from psycopg.pq import TransactionStatus
+        for block, status in ((db_engine.reading, TransactionStatus.IDLE), (db_engine.writing, TransactionStatus.INTRANS), (db_engine.reading, TransactionStatus.IDLE)):
+            with block() as connection:  # the same pooled connection each time
+                connection.execute(text("SELECT 1"))
+                assert connection.connection.dbapi_connection.info.transaction_status == status
+
+    def test_a_failed_write_leaves_nothing(self):
+        with pytest.raises(StorageUnavailable), db_engine.writing() as connection:
+            connection.execute(text("INSERT INTO rate_limits (key, hits, expires_at) VALUES (repeat('a', 64), 1, now())"))
+            connection.execute(text("SELECT 1 / 0"))
+        assert count("rate_limits") == 0
+
+    def test_the_server_connects_before_the_first_scan(self):
+        db_engine.get_engine.cache_clear()
+        with TestClient(app) as started:
+            for _ in range(200):
+                if db_engine.get_engine().pool.checkedin():
+                    break
+                time.sleep(0.05)
+            assert db_engine.get_engine().pool.checkedin() == 1
+            assert started.get("/").status_code == 200
+
+    def test_the_server_starts_without_the_database(self, monkeypatch):
+        use(monkeypatch, UNREACHABLE)
+        with TestClient(app) as started:
+            assert started.get("/").status_code == 200
+
+
+class TestBackup:
+    """Needs pg_dump and pg_restore; the folder can be given in PG_TOOLS."""
+
+    TOOLS = os.environ.get("PG_TOOLS") or None
+
+    @pytest.fixture
+    def empty(self):
+        """A second database, made for one test."""
+        url = database_url(ADDRESS)
+        name = f"{url.database.removesuffix('_test')}_restore_test"
+        admin = make_engine(ADDRESS)
+        with admin.connect() as connection:
+            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+            connection.execute(text(f'CREATE DATABASE "{name}"'))
+        yield url.set(database=name).render_as_string(hide_password=False)
+        with admin.connect() as connection:
+            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        admin.dispose()
+
+    @pytest.fixture
+    def key(self, tmp_path_factory):
+        pytest.importorskip("cryptography", reason="requirements-backup.txt is not installed")
+        file = tmp_path_factory.mktemp("key") / "backup.key"
+        backup.make_key(file)
+        return file
+
+    @pytest.fixture
+    def file(self, tmp_path, key):
+        if not shutil.which("pg_dump", path=self.TOOLS):
+            pytest.skip("pg_dump is not installed")
+        _, gone = register(), register()
+        assert remove(gone).status_code == 200
+        return backup.make_backup(ADDRESS, tmp_path, key, tools=self.TOOLS)[0]
+
+    def test_restored_copy_is_complete_and_deleted_people_stay_deleted(self, file, key, empty):
+        rows = backup.restore_backup(file, empty, key, [ADDRESS], self.TOOLS)
+        assert (rows["profiles"], rows["qr_codes"]) == (1, 2)
+        with pytest.raises(ValueError, match="not empty"):
+            backup.restore_backup(file, empty, key, [ADDRESS], self.TOOLS)
+
+    def test_nothing_readable_reaches_the_disk(self, file, key):
+        assert list(file.parent.iterdir()) == [file]
+        contents = file.read_bytes()
+        assert b"PGDMP" not in contents and b"Ravi" not in contents
+        assert backup._decrypt(file, key).startswith(b"PGDMP")
+
+    def test_a_damaged_backup_or_another_key_is_refused(self, file, key, empty, tmp_path_factory):
+        other = tmp_path_factory.mktemp("other") / "backup.key"
+        backup.make_key(other)
+        with pytest.raises(ValueError, match="not its key"):
+            backup.restore_backup(file, empty, other, [ADDRESS], self.TOOLS)
+        contents = bytearray(file.read_bytes())
+        contents[len(contents) // 2] ^= 1
+        file.write_bytes(contents)
+        with pytest.raises(ValueError, match="damaged"):
+            backup.restore_backup(file, empty, key, [ADDRESS], self.TOOLS)
+
+    def test_a_key_is_never_replaced(self, key):
+        before = key.read_bytes()
+        with pytest.raises(FileExistsError):
+            backup.make_key(key)
+        assert key.read_bytes() == before
+
+    def test_never_restored_over_the_database_in_use(self, tmp_path):
+        pooled = "postgresql://u:p@ep-a-1-pooler.x.neon.tech/neondb?sslmode=require"
+        with pytest.raises(ValueError, match="the app uses"):
+            backup.restore_backup(tmp_path / "x", pooled.replace("-pooler", ""), tmp_path / "k", [pooled])
+
+    def test_only_old_backups_are_deleted_and_only_after_a_new_one(self, tmp_path, key, monkeypatch):
+        old = [tmp_path / f"jeevanqr-{n}.dump.enc" for n in range(9)]
+        notes = tmp_path / "notes.txt"
+        for n, path in enumerate([*old, notes]):
+            path.write_text("x")
+            os.utime(path, (n + 1, n + 1))
+
+        def fails(*_, **__):
+            raise OSError("no")
+
+        monkeypatch.setattr(backup, "_run", fails)
+        with pytest.raises(OSError, match="no"):
+            backup.make_backup(ADDRESS, tmp_path, key, keep_days=30)
+        assert all(path.exists() for path in old)
+
+        monkeypatch.setattr(backup, "_run", lambda *_, **__: b"new")
+        file, deleted = backup.make_backup(ADDRESS, tmp_path, key, keep_days=30)
+        # The seven newest always stay, however old they are
+        assert deleted == 3 and sorted(tmp_path.iterdir()) == sorted([*old[3:], notes, file])
+
+    def test_the_password_is_not_on_the_command_line(self, tmp_path, key, monkeypatch):
+        calls = []
+        monkeypatch.setattr(backup.shutil, "which", lambda *_, **__: "pg_dump")
+        monkeypatch.setattr(backup.subprocess, "run", lambda command, env, **_: calls.append((command, env)) or type("R", (), {"returncode": 1, "stderr": b"refused"}))
+        with pytest.raises(OSError, match="refused"):
+            backup.make_backup("postgresql://u:geheim@db.example/x", tmp_path, key)
+        command, env = calls[0]
+        assert "geheim" not in " ".join(command) and env["PGPASSWORD"] == "geheim" and env["PGSSLMODE"] == "require"
+        assert list(tmp_path.iterdir()) == []
+
+
+class TestLegacyMigration:
+    """docs/LEGACY_QR_MIGRATION.md: today, during the replacement period, and after it."""
+
+    def forged(self, **changes):
+        """Anyone can write this: a well-formed old QR with the forger's own number."""
+        content = {"n": "Forged", "b": "B+", "e": [{"n": "Helper", "p": "9999999999"}], "g": [{"n": "Police", "p": "100"}], "t": 1, **changes}
+        return base64.urlsafe_b64encode(json.dumps(content).encode()).decode().rstrip("=")
+
+    def close(self, monkeypatch):
+        monkeypatch.setattr(settings, "TOKEN_SECRET", "new-secret")
+        monkeypatch.setattr(settings, "ALLOW_UNSIGNED_TOKENS", False)
+
+    def keep(self, token, capsys):
+        assert manage.keep(f"https://x.example/scan/{token}", apply=True) == 0
+        return capsys.readouterr().out.strip().rsplit(" ", 1)[1]
+
+    def test_a_new_qr_is_confirmed(self):
+        assert scan(register()["token"]).json()["verified"] is True
+
+    def test_an_old_or_forged_one_opens_with_a_warning(self):
+        """They look the same. Neither is refused before the owner of the site decides so."""
+        for token in (old_qr(), self.forged(), old_qr() + ".wrongsignature"):
+            answer = scan(token)
+            assert (answer.status_code, answer.json()["verified"]) == (200, False)
+
+    def test_an_invalid_signature_is_refused_once_there_is_a_secret(self, monkeypatch):
+        monkeypatch.setattr(settings, "TOKEN_SECRET", "new-secret")
+        monkeypatch.setattr(settings, "ALLOW_UNSIGNED_TOKENS", True)
+        assert scan(old_qr()).json()["verified"] is True  # signed by this server
+        assert scan(self.forged() + ".wrongsignature").status_code == 404
+        assert scan(self.forged()).json()["verified"] is False
+
+    def test_a_known_one_is_confirmed_and_survives_the_end_of_the_period(self, monkeypatch, capsys):
+        known, other = old_qr(), old_qr(fullName="Not Known")
+        self.keep(known, capsys)
+        assert scan(known).json()["verified"] is True
+        self.close(monkeypatch)
+        assert scan(known).json()["emergencyContacts"][0]["name"] == "Sunita"
+        assert [scan(t).status_code for t in (other, self.forged(), known[:-6] + "AAAAAA")] == [404, 404, 404]
+        assert scan(register()["token"]).status_code == 200
+
+    def test_the_owner_of_a_known_one_can_delete_it(self, monkeypatch, capsys):
+        token = old_qr()
+        code = self.keep(token, capsys)
+        assert remove({"token": token}, code).status_code == 200
+        assert scan(token).status_code == 410
+        assert manage.keep(token, apply=True) == 1  # it must not come back
+        assert scan(token).status_code == 410
+
+    def test_keeping_asks_first_and_refuses_damaged_codes(self, capsys):
+        assert manage.keep(old_qr(), apply=False) == 0
+        shown = capsys.readouterr().out
+        assert "Sunita (...3210)" in shown and "9876543210" not in shown and count("profiles") == 0
+        for bad in ("v2." + "A" * 22, "eyJxx", "", self.forged(e=[{"n": "Foreign", "p": "+14155550123"}])):
+            with pytest.raises(ValueError, match="not"):
+                manage.keep(bad, apply=True)
+        assert count("profiles") == 0
+
+    @pytest.mark.parametrize("token", ["eyJ", "eyJuIjoxfQ", "a.b.c", "%00", "eyJuIjoi" + "A" * 3000, "null", "W10"])
+    def test_malformed_codes_are_refused(self, token):
+        assert scan(token).status_code == 404
+
+    def test_many_scans_at_once_while_one_is_switched_off(self):
+        tokens = [old_qr(), self.forged(), register()["token"]]
+        with ThreadPoolExecutor(12) as pool:
+            assert {r.status_code for r in pool.map(scan, tokens * 12)} == {200}
+            off = pool.submit(manage.revoke, tokens[0])
+            assert {r.status_code for r in pool.map(scan, tokens * 8)} <= {200, 410}
+            assert off.result() == 0
+        assert [scan(t).status_code for t in tokens] == [410, 200, 200]

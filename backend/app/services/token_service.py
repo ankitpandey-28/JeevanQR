@@ -84,6 +84,44 @@ def _text(value: object) -> str:
     return str(value)
 
 
+def is_signed(token: str) -> bool:
+    """True if this server's own TOKEN_SECRET signed the token. Without a secret nothing can be proved."""
+    payload, _, signature = token.partition(".")
+    return bool(settings.TOKEN_SECRET and signature) and hmac.compare_digest(signature.encode(), _sign(payload).encode())
+
+
+def _read(token: str) -> dict:
+    # Restore padding stripped during encoding
+    padding_needed = 4 - (len(token) % 4)
+    if padding_needed != 4:
+        token += "=" * padding_needed
+
+    json_str = base64.urlsafe_b64decode(token).decode("utf-8")
+    data = json.loads(json_str)
+
+    return {
+        "fullName": _text(data["n"]),
+        "bloodGroup": _text(data["b"]),
+        "emergencyContacts": [
+            {"name": _text(c["n"]), "phone": _text(c["p"])} for c in data["e"]
+        ],
+        "governmentHelplines": [
+            {"name": _text(h["n"]), "number": _text(h["p"])} for h in data["g"]
+        ],
+        "createdAt": datetime.fromtimestamp(
+            data["t"] / 1000, tz=timezone.utc
+        ).isoformat(),
+    }
+
+
+def read_payload(token: str) -> dict | None:
+    """Read an older token without checking who made it. Only for the operator."""
+    try:
+        return _read(token.partition(".")[0])
+    except Exception:  # Anything can be in there
+        return None
+
+
 def decode_user_token(token: str) -> dict | None:
     """Decode user data from a self-contained base64url token.
 
@@ -102,27 +140,7 @@ def decode_user_token(token: str) -> dict | None:
             elif not settings.ALLOW_UNSIGNED_TOKENS:
                 return None
 
-        # Restore padding stripped during encoding
-        padding_needed = 4 - (len(token) % 4)
-        if padding_needed != 4:
-            token += "=" * padding_needed
-
-        json_str = base64.urlsafe_b64decode(token).decode("utf-8")
-        data = json.loads(json_str)
-
-        return {
-            "fullName": _text(data["n"]),
-            "bloodGroup": _text(data["b"]),
-            "emergencyContacts": [
-                {"name": _text(c["n"]), "phone": _text(c["p"])} for c in data["e"]
-            ],
-            "governmentHelplines": [
-                {"name": _text(h["n"]), "number": _text(h["p"])} for h in data["g"]
-            ],
-            "createdAt": datetime.fromtimestamp(
-                data["t"] / 1000, tz=timezone.utc
-            ).isoformat(),
-        }
+        return _read(token)
     except Exception as err:
         logger.error("Failed to decode token: %s", err)
         return None

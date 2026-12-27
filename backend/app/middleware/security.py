@@ -22,7 +22,7 @@ SECURITY_HEADERS = {
     # The address of a scan page contains the person's details
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
-    "Strict-Transport-Security": "max-age=31536000",
+    "Strict-Transport-Security": "max-age=63072000",
     "X-Frame-Options": "DENY",
     "X-Robots-Tag": "noindex",
 }
@@ -101,6 +101,8 @@ def add_security(app: FastAPI) -> None:
         for name, value in SECURITY_HEADERS.items():
             if name == "Content-Security-Policy" and path.startswith(_API_DOCS):
                 continue
+            if name == "Strict-Transport-Security" and settings.VERCEL is not None:
+                continue  # Vercel sends its own, which also covers subdomains
             response.headers.setdefault(name, value)
         if path.startswith(("/api/", "/scan/", "/photo/", "/uploads/")):
             response.headers.setdefault("Cache-Control", "no-store")

@@ -21,7 +21,7 @@ client = TestClient(app, base_url="http://localhost:3000")
 
 
 def configure(monkeypatch, **values):
-    names = ("SITE_URL", "VERCEL", "VERCEL_ENV", "VERCEL_URL", "VERCEL_PROJECT_PRODUCTION_URL")
+    names = ("SITE_URL", "VERCEL", "VERCEL_ENV", "VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL")
     for name in names:
         monkeypatch.setattr(settings, name, values.get(name))
     monkeypatch.setattr(settings, "NODE_ENV", values.get("NODE_ENV", "development"))
@@ -51,23 +51,31 @@ def test_production_qr_uses_site_url(monkeypatch, encoded):
 
 
 @pytest.mark.parametrize("site_url", [None, "", "   "])
-@pytest.mark.parametrize("env", ["production", "preview"])
-def test_missing_site_url_is_a_clear_error(monkeypatch, encoded, site_url, env):
-    on_vercel(monkeypatch, site_url, VERCEL_ENV=env)
+def test_missing_site_url_is_a_clear_error(monkeypatch, encoded, site_url):
+    on_vercel(monkeypatch, site_url)
     resp = client.get(f"/api/qr/{EXISTING_TOKEN}")
     assert resp.status_code == 503
     assert "SITE_URL" in resp.json()["error"]
     assert encoded == []
 
 
-@pytest.mark.parametrize("env", ["production", "preview"])
 @pytest.mark.parametrize("site_url", [None, "  "])
-def test_missing_site_url_uses_the_permanent_vercel_address(monkeypatch, encoded, env, site_url):
+def test_missing_site_url_uses_the_permanent_vercel_address(monkeypatch, encoded, site_url):
     """Forgetting SITE_URL must not stop QR codes on Vercel."""
-    on_vercel(monkeypatch, site_url, VERCEL_ENV=env, VERCEL_PROJECT_PRODUCTION_URL="jeevanqr.vercel.app")
+    on_vercel(monkeypatch, site_url, VERCEL_PROJECT_PRODUCTION_URL="jeevanqr.vercel.app")
     resp = client.get(f"/api/qr/{EXISTING_TOKEN}", headers={"host": DEPLOYMENT})
     assert resp.status_code == 200
     assert encoded == [f"https://jeevanqr.vercel.app/scan/{EXISTING_TOKEN}"]
+
+
+@pytest.mark.parametrize(("site_url", "branch", "used"), [
+    (None, "jeevanqr-git-neon-setup-someone.vercel.app", "jeevanqr-git-neon-setup-someone.vercel.app"),
+    (None, "", DEPLOYMENT),
+    (f"https://{DEPLOYMENT}", "", DEPLOYMENT),
+])
+def test_qr_made_on_a_preview_opens_the_preview(monkeypatch, site_url, branch, used):
+    on_vercel(monkeypatch, site_url, VERCEL_ENV="preview", VERCEL_BRANCH_URL=branch, VERCEL_PROJECT_PRODUCTION_URL="jeevanqr.vercel.app")
+    assert build_scan_url("abc", LOCAL) == f"https://{used}/scan/abc"
 
 
 def test_site_url_wins_over_the_vercel_address(monkeypatch):

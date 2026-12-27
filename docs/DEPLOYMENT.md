@@ -8,7 +8,7 @@
 | `DATABASE_URL` | On Vercel and any public site | PostgreSQL address. See [POSTGRESQL_SETUP.md](POSTGRESQL_SETUP.md) |
 | `DATABASE_URL_UNPOOLED` | On Neon | Direct address, for schema changes only |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | To protect and delete photos | Server only, never in the frontend |
-| `TOKEN_SECRET` | If old QR codes were signed with it, or without a database | Signs the older kind of QR. Changing or losing it breaks every QR signed with it: keep a safe copy |
+| `TOKEN_SECRET` | **Not now**, see [LEGACY_QR_MIGRATION.md](LEGACY_QR_MIGRATION.md) | Signs the older kind of QR. Changing or losing it breaks every QR signed with it: keep a safe copy |
 | `ALLOW_UNSIGNED_TOKENS` | If QR codes were printed before signing | `true` keeps them working, and accepts forged ones too. See [SECURITY.md](SECURITY.md) |
 | `ALLOWED_ORIGIN` | Optional | The one other site that may call the API |
 | `RATE_LIMIT_PER_MINUTE` | Optional | Writes per address and action, default 20, `0` turns it off |
@@ -27,29 +27,39 @@ Make a secret with `python -c "import secrets; print(secrets.token_hex(32))"`. N
 
 ## Vercel preview
 
+Only in the project `jeevan-qr-5tb1`. **First the variables, then the deployment.**
+
 ```bash
 vercel login
-vercel link
-vercel env add SITE_URL preview
-vercel env add DATABASE_URL preview             # a separate Neon branch, not the real data
+vercel link --project jeevan-qr-5tb1
+vercel env ls                                   # names only: is anything there for Preview already?
+vercel env add DATABASE_URL preview --sensitive           # Neon branch TEST, pooled, from backend/.env
+vercel env add DATABASE_URL_UNPOOLED preview --sensitive  # Neon branch TEST, direct, from backend/.env
 vercel env add CLOUDINARY_CLOUD_NAME preview
 vercel env add CLOUDINARY_API_KEY preview
-vercel env add CLOUDINARY_API_SECRET preview
-vercel env add TOKEN_SECRET preview
-vercel env add ALLOW_UNSIGNED_TOKENS preview   # true if QR codes are already printed
-vercel
+vercel env add CLOUDINARY_API_SECRET preview --sensitive
+vercel                                          # without --prod: a preview
 ```
 
-`SITE_URL` must be the permanent address, not the temporary one of the preview. So a QR made on a preview opens
-the live site: to test the preview itself on a phone, replace the address before `/scan/` with the preview's.
-If the preview asks for a Vercel login, sign in on the phone or change Deployment Protection in the project.
+- Choose only **Preview** for these. The addresses in `.env.local` are **production**: never use them here.
+- `SITE_URL` is not needed on a preview: it uses its own address, so its QR codes open the preview. They stop working with it,
+  so never print them for real people.
+- **Do not add `TOKEN_SECRET`** before the plan in [LEGACY_QR_MIGRATION.md](LEGACY_QR_MIGRATION.md) is approved: alone, it stops every older sticker.
 
-Work through [MOBILE_TESTING.md](MOBILE_TESTING.md) on the preview. Then add the same variables for
-`production`, remove `"main": false` from `vercel.json` to turn automatic deployment back on, and push, or run
-`vercel --prod`.
+Then check it from the `backend` folder. The check makes sure that the preview uses the test database before it writes:
 
-Create the tables **before** deploying: `python -m alembic upgrade head`. Automatic deployment of `main` is off in
-`vercel.json`.
+```bash
+python check_preview.py https://ADDRESS-OF-THE-PREVIEW
+```
+
+If it says that Vercel asks for a login, make a "Protection Bypass for Automation" secret in the project's settings and put it in
+`VERCEL_AUTOMATION_BYPASS_SECRET`, in the terminal only. Then do [MOBILE_TESTING.md](MOBILE_TESTING.md).
+
+## Production, only after a separate approval
+
+Production needs its own variables: the addresses of the Neon branch `production`, Cloudinary, and `SITE_URL`, the permanent address.
+Create the tables **before** deploying: `python -m alembic upgrade head`. Automatic deployment of `main` is off in `vercel.json`;
+removing `"main": false` turns it on again.
 
 Without `DATABASE_URL` nothing is stored on Vercel: no location reports and no deletion.
 

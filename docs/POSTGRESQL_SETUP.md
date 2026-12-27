@@ -17,6 +17,20 @@ Neon's Vercel integration sets both names itself. Never commit them. Any other P
 On the free plan Neon sleeps after 5 minutes, so the first scan after that is slower. Consider a paid plan without
 sleep before real use. In Vercel, choose the function region nearest to the database.
 
+### This project's Neon setup
+
+`neon.ts` declares the services (only PostgreSQL). Project `wild-brook-56465571`, AWS Singapore (`ap-southeast-1`), the same
+place as the app on Vercel (`sin1`). Branches: `production` (the default) and `test`.
+
+An older project in Ohio, `fragrant-king-55062901`, is kept until its owner decides otherwise. The app does not use it.
+
+| File, ignored by git | Branch | Written by |
+|---|---|---|
+| `backend/.env`, read by the app | `test` | `neon env pull --branch test --file backend/.env` |
+| `.env.local`, **not** read by the app | `production` | `neon deploy` |
+
+So starting the app on your own computer never touches production.
+
 ## Create the tables
 
 Put the variables in `backend/.env` (ignored by git), then from the `backend` folder:
@@ -45,17 +59,8 @@ TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/jeevanqr_test python -m p
 ```
 
 In PowerShell set it first: `$env:TEST_DATABASE_URL = "postgresql://..."`. Without it these tests are skipped.
+Two tests make a backup. They need `pg_dump`; if it is not found, put its folder in `PG_TOOLS`, or they are skipped.
 
 ## Backup and recovery
 
-Neon's free plan can go back at most 6 hours; paid plans keep more. Also make your own copies, over the direct address:
-
-```bash
-pg_dump --format=custom --file=jeevanqr.dump "$DATABASE_URL_UNPOOLED"
-pg_restore --clean --if-exists --dbname="$DATABASE_URL_UNPOOLED" jeevanqr.dump
-```
-
-`pg_dump` must be at least as new as the server. This was practised with PostgreSQL 17 on this computer, not with Neon.
-
-Dumps contain personal data: encrypt them and delete them after a fixed time. **Restoring an old copy brings back people
-who deleted their data since then.** Before going online again, compare `audit_logs` and delete them again.
+See [BACKUP_AND_RECOVERY.md](BACKUP_AND_RECOVERY.md).

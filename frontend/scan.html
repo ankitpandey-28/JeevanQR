@@ -28,6 +28,14 @@
         <div id="loadError" class="error hidden"></div>
         <!-- A plain link, so that it works even if the details do not load -->
         <a href="tel:112" class="call-112">🚨 Call 112 / 112 पर कॉल करें</a>
+        <div id="olderQr" class="info-text hidden">
+          ⚠️ <strong>Older QR.</strong> We cannot confirm who made it. Call 112 first, then the contacts below.
+          Never pay money or share a code with anyone.
+          <br />
+          ⚠️ <strong>पुराना QR।</strong> हम नहीं बता सकते कि इसे किसने बनाया। पहले 112 पर कॉल करें, फिर नीचे के संपर्कों को।
+          किसी को पैसे या कोड न दें।
+          <br /><a href="/" rel="noopener">Is this your QR? Make a new one / क्या यह आपका QR है? नया बनाएं</a>
+        </div>
       </section>
 
       <section class="card">
@@ -97,6 +105,10 @@
           <button type="button" id="photoRetryBtn" class="btn-large btn-primary hidden">
             🔄 Retry Upload<br />
             🔄 फिर से अपलोड करें
+          </button>
+          <button type="button" id="photoPublicBtn" class="btn-large btn-secondary hidden">
+            🌐 Send with a public link: anyone with the link can see it, and it does not end<br />
+            🌐 सार्वजनिक लिंक से भेजें: जिसके पास लिंक है वह इसे देख सकता है, और लिंक बंद नहीं होता
           </button>
           <div id="photoStatus" class="info-text" role="status"></div>
         </div>

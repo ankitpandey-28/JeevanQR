@@ -109,7 +109,7 @@ class TestPublicUserAPI:
         resp = client.get(f"/api/users/{token}/public")
         assert resp.status_code == 200
         data = resp.json()
-        assert set(data.keys()) == {"fullName", "bloodGroup", "emergencyContacts", "governmentHelplines"}
+        assert set(data.keys()) == {"fullName", "bloodGroup", "emergencyContacts", "governmentHelplines", "verified"}
         assert data["fullName"] == "Ravi Kumar"
         assert data["bloodGroup"] == "B+"
 
