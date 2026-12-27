@@ -116,7 +116,7 @@ Run again on 27 December 2026 with the changes made after `713ec53`, on one comp
 | JavaScript | 69 | 0 | 0 |
 | Chrome with a local server: new and older links, camera, deletion, no code in addresses or the log | 26 | 0 | 0 |
 | 8 pages at 6 widths, 320 to 1280 px | 48 | 0 | 0 |
-| `scripts/set-preview-variables.py` with a fake Vercel | 53 | 0 | 0 |
+| `scripts/set-preview-variables.py` with a fake Vercel | 142 | 0 | 0 |
 | Preview check, on the real preview. **Older: `713ec53`, not repeated** | 20 | 0 | 1 blocked: Cloudinary |
 
 The database tests skipped on Neon need the direct address; the same was done there with the real commands.

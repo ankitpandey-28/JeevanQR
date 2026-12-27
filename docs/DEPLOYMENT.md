@@ -45,6 +45,12 @@ production database and is read by the daily backup.
    It makes sure that the addresses are those of the test database and that team, project and GitHub repository are right, shows a summary without
    values, and sends only after you type `yes`: to Preview, for the branch `neon-setup`. It stops if one of the variables already exists,
    in any environment. To change one, delete it in Vercel first.
+
+   If the two database variables are already there, `python scripts/set-preview-variables.py --cloudinary` adds only the three `CLOUDINARY_` values.
+   It stops unless both database variables are there exactly once, for Preview and `neon-setup` only, and it never changes them.
+
+   If something fails halfway, the script asks Vercel again and lists each variable as CONFIRMED SENT, CONFIRMED NOT SENT or UNKNOWN. It never
+   sends one twice and never deletes one. The key and the secret must have the form of real ones; only `check-cloudinary` shows that they work.
 4. Deploy the branch: in the project, Deployments, the menu with three dots, Create Deployment, `neon-setup`. It must say **Preview**.
 
 - The addresses in `.env.local` are **production**: never use them for a preview.

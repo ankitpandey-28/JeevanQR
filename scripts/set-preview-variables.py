@@ -1,6 +1,9 @@
 """Copy the TEST settings from backend/.env to the Vercel previews of the branch neon-setup.
 
-Sign in first: vercel login. Then, in a normal terminal window: python scripts/set-preview-variables.py
+Sign in first: vercel login. Then, in a normal terminal window:
+
+  python scripts/set-preview-variables.py               the database, and Cloudinary if it is in the file
+  python scripts/set-preview-variables.py --cloudinary  only the three Cloudinary values, next to the database already there
 
 It checks everything first, shows what it would do, and sends only after you type yes.
 It never links a folder, overwrites a variable, deploys, or sends TOKEN_SECRET, and it shows no values.
@@ -42,6 +45,10 @@ class Stop(Exception):
     """A reason to stop. Its text is shown, so it must never contain a value."""
 
 
+class NoAnswer(Stop):
+    """The same, but Vercel may have done what it was asked."""
+
+
 def read_settings(path: Path) -> dict[str, str]:
     name = path.relative_to(ROOT).as_posix()
     try:
@@ -78,6 +85,24 @@ def read_address(values: dict[str, str], name: str, file: str):
     return address, host.split(".")[0].removesuffix("-pooler"), host
 
 
+def looks_invented(value: str) -> bool:
+    """A placeholder, such as your_api_secret, 123456789012345 or xxxxx. A real one is random."""
+    steps = [ord(b) - ord(a) for a, b in zip(value, value[1:])]
+    return bool(re.search("your|secret|example|sample|placeholder|dummy|invented|change_?me", value, re.IGNORECASE)) \
+        or len(set(value)) <= 3 or max(map(steps.count, steps)) > len(steps) * 2 / 3
+
+
+def check_cloudinary(values: dict[str, str]) -> None:
+    # Cloudinary publishes no rule. This is the form of this account's own key and secret, which check-cloudinary used
+    # successfully, and the one that the secret scanner TruffleHog looks for. If Cloudinary changes it, this only stops
+    for name, form, words in (("CLOUDINARY_API_KEY", r"[0-9]{15}", "15 digits"),
+                              ("CLOUDINARY_API_SECRET", r"[A-Za-z0-9_-]{27}", "27 letters, digits, - or _")):
+        if not re.fullmatch(form, values[name]):
+            raise Stop(f"{name} in backend/.env is not {words}.")
+        if looks_invented(values[name]):
+            raise Stop(f"{name} in backend/.env looks like a placeholder.")
+
+
 def check_settings(test: dict[str, str], production: dict[str, str]) -> dict[str, str]:
     """The variables to send, or Stop if they are not certainly those of the test database."""
     if mark(test.get("NEON_BRANCH_ID", "")) != TEST_BRANCH:
@@ -105,6 +130,8 @@ def check_settings(test: dict[str, str], production: dict[str, str]) -> dict[str
         raise Stop("Only some of the three Cloudinary values are in backend/.env.")
     if given and test["CLOUDINARY_CLOUD_NAME"] != CLOUD_NAME:
         raise Stop(f"CLOUDINARY_CLOUD_NAME in backend/.env is not {CLOUD_NAME}.")
+    if given:
+        check_cloudinary(test)
     return {name: test[name] for name in DATABASE + given}
 
 
@@ -121,15 +148,18 @@ def remove(folder: str) -> None:
 
     rmdir removes only an empty folder, so nothing that somebody else put there can be lost.
     """
-    for attempt in range(20):
-        try:
-            os.rmdir(folder)
-            return
-        except FileNotFoundError:
-            return
-        except OSError:
-            if attempt < 19:
-                time.sleep(0.5)
+    try:
+        for attempt in range(20):
+            try:
+                os.rmdir(folder)
+                return
+            except FileNotFoundError:
+                return
+            except OSError:
+                if attempt < 19:
+                    time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass  # only the waiting ends: the result is still reported
     print(f"Note: the temporary folder {folder} is still in use or not empty. It holds no secrets from this script; delete it later.")
 
 
@@ -156,7 +186,7 @@ class Vercel:
         except BaseException as err:
             end(process)
             if isinstance(err, subprocess.TimeoutExpired):
-                raise Stop(f"{what}: no answer from Vercel within {SECONDS} seconds.") from None
+                raise NoAnswer(f"{what}: no answer from Vercel within {SECONDS} seconds.") from None
             raise
         if process.returncode:  # its own text is not shown: it could contain a value
             raise Stop(f"{what}: Vercel refused (exit code {process.returncode}).")
@@ -188,7 +218,7 @@ class Vercel:
     def variables(self, project: str) -> list[dict]:
         answer = self.read("Variables", f"/v10/projects/{project}/env")
         records = answer.get("envs")
-        if not isinstance(records, list) or (answer.get("pagination") or {}).get("next"):
+        if not isinstance(records, list) or not all(isinstance(r, dict) for r in records) or (answer.get("pagination") or {}).get("next"):
             raise Stop("The list of variables is not complete.")
         return records
 
@@ -198,10 +228,55 @@ def targets(record: dict) -> list[str]:
     return [target] if isinstance(target, str) else list(target)
 
 
+def as_intended(records: list[dict], name: str) -> bool:
+    """There is exactly one with this name, and it is only for the previews of our branch."""
+    found = [r for r in records if r.get("key") == name]
+    return len(found) == 1 and targets(found[0]) == [ENVIRONMENT] and found[0].get("gitBranch") == BRANCH \
+        and found[0].get("type") == "sensitive" and not found[0].get("customEnvironmentIds")
+
+
 def others(records: list[dict], names) -> list[str]:
     """Everything that must stay as it is, in a form that can be compared."""
     return sorted(json.dumps([r.get(k) for k in ("id", "key", "target", "gitBranch", "type", "updatedAt")])
                   for r in records if r.get("key") not in names)
+
+
+def certain(vercel: Vercel, project: str, before: list[dict], values: dict[str, str], accepted: list[str], tried: str,
+            refused: bool) -> str:
+    """What is certain after a failure. It only asks Vercel again: nothing is sent a second time, and nothing is deleted."""
+    now = None
+    for _ in range(2):
+        try:
+            now = vercel.variables(project)
+            break
+        except Stop:
+            continue
+        except KeyboardInterrupt:
+            break
+    sent, not_sent, unknown = [], [], []
+    for name in values:
+        there = any(r.get("key") == name for r in now or [])
+        if name not in accepted and name != tried:
+            not_sent.append(name)
+        elif now is None:
+            unknown.append(f"{name} (Vercel could not be asked again)")
+        elif name in accepted:
+            if as_intended(now, name):
+                sent.append(name)
+            else:
+                unknown.append(f"{name} (accepted, but not there exactly as intended)")
+        elif there:
+            unknown.append(f"{name} (there now, but it is not certain that this run made it)")
+        elif refused:
+            not_sent.append(name)
+        else:
+            unknown.append(f"{name} (not there when asked again, but it may still appear)")
+    rest = "not checked" if now is None else "unchanged" if others(before, values) == others(now, values) else "CHANGED, look at it"
+    lines = [f"NOT COMPLETE. Sent: {', '.join(sent) or 'none for certain'}."]
+    for title, names in (("CONFIRMED SENT", sent), ("CONFIRMED NOT SENT", not_sent), ("UNKNOWN", unknown)):
+        lines += [f"  {title:20}{name}" for name in names or ["-"]]
+    return "\n".join([*lines, f"  {'Other variables':20}{rest}", "Nothing was sent twice or deleted. Before you try again, look at the project's variables in Vercel.",
+                      "Delete there only what is CONFIRMED SENT. For UNKNOWN, first look when and by whom it was made."])
 
 
 def transfer(values: dict[str, str]) -> None:
@@ -217,12 +292,18 @@ def transfer(values: dict[str, str]) -> None:
         # In any environment: an existing one makes it unclear what is meant
         present = sorted({r.get("key") for r in before if r.get("key") in values})
         if present:
-            raise Stop(f"Already in Vercel: {', '.join(present)}. This script does not overwrite.")
+            hint = "\nTo add only Cloudinary, use --cloudinary." if set(present) <= set(DATABASE) else ""
+            raise Stop(f"Already in Vercel: {', '.join(present)}. This script does not overwrite.{hint}")
+        kept = [name for name in DATABASE if name not in values]
+        for name in kept:
+            if not as_intended(before, name):
+                raise Stop(f"{name} is not in Vercel exactly once, for {ENVIRONMENT} and {BRANCH} only. Look at that first.")
 
         print(f"Team         {TEAM}\nProject      {PROJECT}\nRepository   {REPOSITORY}")
-        print(f"Environment  {ENVIRONMENT} only, branch {BRANCH} only\nDatabase     Neon Singapore, test branch")
+        print(f"Environment  {ENVIRONMENT} only, branch {BRANCH} only")
+        print(f"Kept         {', '.join(kept)}" if kept else "Database     Neon Singapore, test branch")
         print("New          " + ", ".join(values))
-        if len(values) == len(DATABASE):
+        if not set(CLOUDINARY) & set(values):
             print("Cloudinary   not in backend/.env, so protected photos stay off")
         try:
             agreed = input("Type yes to send these to Vercel: ").strip() == "yes"
@@ -232,34 +313,39 @@ def transfer(values: dict[str, str]) -> None:
         if not agreed:
             raise Stop("You did not type yes.")
 
-        sent = []
+        sent, tried = [], ""
         try:
             for name, value in values.items():
+                tried = name
                 vercel.run(name, "env", "add", name, ENVIRONMENT, BRANCH, "--sensitive", value=value,
                            VERCEL_ORG_ID=team, VERCEL_PROJECT_ID=project)
                 sent.append(name)
                 print("sent        ", name)
             after = vercel.variables(project)
             for name in values:
-                found = [r for r in after if r.get("key") == name]
-                if len(found) != 1 or targets(found[0]) != [ENVIRONMENT] or found[0].get("gitBranch") != BRANCH \
-                        or found[0].get("type") != "sensitive" or found[0].get("customEnvironmentIds"):
+                if not as_intended(after, name):
                     raise Stop(f"{name} is not in Vercel as intended.")
             if others(before, values) != others(after, values):
                 raise Stop("Another variable changed at the same time.")
         except (Stop, KeyboardInterrupt) as stop:
-            raise Stop(f"{stop or 'Interrupted.'}\nNOT COMPLETE. Sent: {', '.join(sent) or 'none for certain'}. Look at the project's variables in\n"
-                       "Vercel and delete what was added before you try again.") from None
+            refused = isinstance(stop, Stop) and not isinstance(stop, NoAnswer)
+            raise Stop(f"{str(stop) or 'Interrupted.'}\n{certain(vercel, project, before, values, sent, tried, refused)}") from None
     finally:
         remove(folder)
     print(f"DONE: {len(values)} variables, {ENVIRONMENT} only, branch {BRANCH} only. A new preview is needed before they work.")
 
 
-def main() -> int:
+def main(arguments: list[str] | None = None) -> int:
     local = ROOT / ".env.local"
     try:
+        if arguments not in (None, [], ["--cloudinary"]):  # not repeated: it could be a value
+            raise Stop("The only option is --cloudinary. Values come from backend/.env, never from the command line.")
         before = local.read_bytes() if local.is_file() else None
         values = check_settings(read_settings(ROOT / "backend" / ".env"), read_settings(local))
+        if arguments:
+            values = {name: values[name] for name in CLOUDINARY if name in values}
+            if not values:
+                raise Stop("The three Cloudinary values are not in backend/.env.")
         try:
             transfer(values)
         finally:
@@ -275,4 +361,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
