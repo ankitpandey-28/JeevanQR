@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" role="img" aria-label="JeevanQR: scan, call, help faster">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#DC2626"/>
+      <stop offset="1" stop-color="#7F1D1D"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="320" rx="20" fill="url(#bg)"/>
+  <path d="M0 262H470l14-26 20 50 20-76 18 64 10-12H1200" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="4" stroke-linejoin="round"/>
+  <g font-family="'Segoe UI', Helvetica, Arial, sans-serif" fill="#fff">
+    <text x="70" y="132" font-size="84" font-weight="800">JeevanQR</text>
+    <text x="74" y="184" font-size="30">One scan between an accident and the right people.</text>
+  </g>
+  <!-- Decorative QR motif, not a scannable code -->
+  <g transform="translate(910 50)">
+    <rect width="220" height="220" rx="18" fill="#fff"/>
+    <g fill="none" stroke="#7F1D1D" stroke-width="10">
+      <rect x="25" y="25" width="50" height="50"/>
+      <rect x="145" y="25" width="50" height="50"/>
+      <rect x="25" y="145" width="50" height="50"/>
+    </g>
+    <path fill="#7F1D1D" d="M40 40h20v20H40zM160 40h20v20h-20zM40 160h20v20H40zM90 20h12v12H90zM114 32h12v12h-12zM90 50h12v12H90zM20 92h12v12H20zM44 104h12v12H44zM20 116h12v12H20zM188 92h12v12h-12zM164 104h12v12h-12zM188 116h12v12h-12zM92 188h12v12H92zM116 176h12v12h-12zM92 164h12v12H92zM140 140h12v12h-12zM164 140h12v12h-12zM188 152h12v12h-12zM152 164h12v12h-12zM176 176h12v12h-12zM140 188h12v12h-12zM188 188h12v12h-12z"/>
+    <rect x="76" y="86" width="68" height="48" rx="8" fill="#DC2626"/>
+    <text x="110" y="119" font-family="Arial, sans-serif" font-size="25" font-weight="700" fill="#fff" text-anchor="middle">SOS</text>
+  </g>
+</svg>

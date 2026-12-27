@@ -1,63 +1,80 @@
-# JeevanQR
+<div align="center">
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+<img src="docs/banner.svg" alt="JeevanQR: one scan between an accident and the right people" width="100%">
 
-An emergency QR-based assistance platform that provides instant access to critical information during accidents. Scanning a user's QR gives first responders, bystanders, or family members quick access to emergency details, saved contacts, location data, and incident photos so help can arrive faster.
+**An emergency QR code for your helmet, bike or car.**<br>
+Anyone who scans it sees your blood group and can call your family in one tap.
 
-Live Demo: https://jeevan-qr-5tb1.vercel.app/ (Hosted on Vercel)
+**हेलमेट, बाइक या कार के लिए आपातकालीन QR**
 
----
----
+[![Live demo](https://img.shields.io/badge/Live_demo-DC2626?style=for-the-badge&logo=vercel&logoColor=white)](https://jeevan-qr-5tb1.vercel.app/)
 
-## 🔖 Overview
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.12+](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
 
-**Your digital lifesaver in emergencies.** JeevanQR is a lightweight QR-based emergency assistance system. Scanning a user's QR opens an incident view with personal details, emergency contacts, location data and optional photos so helpers and responders can act quickly.
+[Features](#-features) · [How it works](#-how-it-works) · [Run locally](#-run-locally) · [Documentation](#-documentation) · [Contributing](#-contributing)
 
-[Live Demo](https://jeevan-qr-5tb1.vercel.app/) • Deployed to Vercel
+</div>
 
----
+> [!IMPORTANT]
+> **In an emergency, call 112 first.** JeevanQR does not contact 112 or any hospital by itself: a person has to call.
+> It is made for India, and is not run or approved by the government.
 
-## ✨ Key Features
+## ✨ Features
 
-- QR-based emergency records (scan to view user info)
-- Bilingual frontend (English + Hindi)
-- One-tap calling of saved emergency contacts
-- Quick access to government helplines
-- Location sharing with incident reports
-- Take incident photos with the phone camera, upload them to Cloudinary, and share the link on WhatsApp
-- Delete your data and switch off your QR with a private delete code (needs a host with permanent storage)
-- PostgreSQL storage on a public site, JSON files for local development
+<img src="docs/screenshots/jeewan-qr.png" alt="JeevanQR registration page on a phone, in English and Hindi" width="210" align="right">
 
----
+- 🩸 **Emergency details:** name, blood group and contacts, one scan away
+- 📞 **One-tap calling:** saved contacts and government helplines
+- 📍 **Location sharing:** send the accident location over WhatsApp
+- 📸 **Incident photos:** take a photo and share its link with contacts
+- 🌐 **Bilingual:** pages in English and Hindi
+- 🗑️ **Delete your data:** a private delete code switches your QR off (needs a host with permanent storage)
 
-## 🛠 Tech Stack
+<br clear="both">
 
-- Backend: Python 3.12+, FastAPI (see `backend/`)
-- Frontend: Static HTML, CSS, JavaScript (files in `frontend/`)
-- Storage: PostgreSQL, or JSON files locally; photos on Cloudinary
-- Deployment: Vercel (serverless) or any ASGI host (Uvicorn)
+## 🧭 How it works
 
----
+```mermaid
+flowchart LR
+    A["📝 Register<br/>details and contacts"] --> B["🖨️ Print the QR<br/>helmet, bike or car"]
+    B --> C["📱 A helper scans it<br/>with a phone camera"]
+    C --> D["📞 Call 112<br/>and family"]
+    C --> E["📍 Share location"]
+    C --> F["📸 Share a photo"]
+```
+
+## 🛠 Tech stack
+
+| Layer | Technology |
+|---|---|
+| **Backend** | Python 3.12+, FastAPI |
+| **Frontend** | Static HTML, CSS and JavaScript |
+| **Storage** | PostgreSQL on a public site, JSON files for local development |
+| **Photos** | Cloudinary |
+| **Deployment** | Vercel, or any ASGI host (Uvicorn) |
 
 ## 🚀 Run locally
 
-1. Clone and enter the repo
+**1. Clone the repo**
 
 ```bash
-git clone https://github.com/VanshRattan/JeevanQR.git
+git clone https://github.com/ankitpandey-28/JeevanQR.git
 cd JeevanQR
 ```
 
-2. Install and start. One command serves both the API and the pages:
+**2. Install and start.** One command serves both the API and the pages:
 
 ```bash
 python -m pip install -r backend/requirements.txt
 python -m uvicorn --app-dir backend app.main:app --reload --port 3000
 ```
 
-Open http://localhost:3000. API docs: http://localhost:3000/docs
+Open <http://localhost:3000>. The API docs are at <http://localhost:3000/docs>.
 
-3. Test
+**3. Test**
 
 ```bash
 cd backend && python -m pytest -q && cd ..
@@ -66,43 +83,42 @@ node --test tests/*.cjs
 
 Tests use a temporary folder and never touch `database/` or `uploads/`.
 
----
+<details>
+<summary><b>📁 Project structure</b></summary>
 
-## 📚 More
+```text
+JeevanQR/
+├── backend/      FastAPI app, database migrations and Python tests
+├── frontend/     HTML pages, CSS and JavaScript
+├── docs/         Guides, reports and screenshots
+├── scripts/      Setup and backup helpers
+├── tests/        JavaScript tests
+└── vercel.json   Deployment settings
+```
 
-- [Deployment, environment variables and Cloudinary](docs/DEPLOYMENT.md)
-- [PostgreSQL setup](docs/POSTGRESQL_SETUP.md), [database design](docs/DATABASE_ARCHITECTURE.md) and [moving the JSON data](docs/DATA_MIGRATION.md)
-- [Security, privacy and known limits](docs/SECURITY.md)
-- [QR codes](docs/QR_SECURITY.md), [older printed QR codes](docs/LEGACY_QR_MIGRATION.md) and [photos](docs/CLOUDINARY_SECURITY.md)
-- [Backup and recovery](docs/BACKUP_AND_RECOVERY.md) and [incidents](docs/INCIDENT_RESPONSE.md)
-- [Privacy](docs/PRIVACY.md) and [pilot readiness](docs/PILOT_READINESS.md)
-- **[Preview release report](docs/PREVIEW_RELEASE_REPORT.md)** and [final engineering report](docs/FINAL_AUDIT_REPORT.md)
-- [Audit report](docs/AUDIT_REPORT.md) and [change log](CHANGELOG.md)
-- [Mobile testing checklist](docs/MOBILE_TESTING.md)
-- [Test report](docs/TEST_REPORT.md)
+</details>
 
-JeevanQR is made for India. It is not run or approved by the government, and it does not contact 112 or any
-hospital by itself: a person has to call.
+## 📚 Documentation
 
----
+| Topic | Guides |
+|---|---|
+| **Set up** | [Deployment, environment variables and Cloudinary](docs/DEPLOYMENT.md) · [PostgreSQL](docs/POSTGRESQL_SETUP.md) · [Database design](docs/DATABASE_ARCHITECTURE.md) · [Moving the JSON data](docs/DATA_MIGRATION.md) |
+| **Security and privacy** | [Security and known limits](docs/SECURITY.md) · [Privacy](docs/PRIVACY.md) · [QR codes](docs/QR_SECURITY.md) · [Older printed QR codes](docs/LEGACY_QR_MIGRATION.md) · [Photos](docs/CLOUDINARY_SECURITY.md) |
+| **Operations** | [Backup and recovery](docs/BACKUP_AND_RECOVERY.md) · [Incidents](docs/INCIDENT_RESPONSE.md) · [Pilot readiness](docs/PILOT_READINESS.md) |
+| **Testing and reports** | [Mobile testing checklist](docs/MOBILE_TESTING.md) · [Test report](docs/TEST_REPORT.md) · [Preview release report](docs/PREVIEW_RELEASE_REPORT.md) · [Final engineering report](docs/FINAL_AUDIT_REPORT.md) · [Audit report](docs/AUDIT_REPORT.md) · [Change log](CHANGELOG.md) |
 
-## 📸 Screenshots
+## 🤝 Contributing
 
-Home / QR creation page (mobile)
-
-![Home / QR creation page](docs/screenshots/jeewan-qr.png)
-
-Add more screenshots to `docs/screenshots/` and I will embed them.
-
----
-
-## 🌱 Project Vision
-
-JeevanQR shortens the time between a crash and help by surfacing the right details to the right people — fast, simply, and respectfully.
-
----
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 
 ## 🧾 License
 
-This repository is released under the MIT License — see `LICENSE`.
+Released under the [MIT License](LICENSE).
 
+---
+
+<div align="center">
+
+**JeevanQR shortens the time between a crash and help: fast, simply and respectfully.**
+
+</div>
