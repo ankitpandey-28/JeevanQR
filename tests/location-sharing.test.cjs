@@ -59,6 +59,8 @@ async function scanPage({ gps = 'ok', online = true, windows = Infinity, contact
     },
     console: { log() {}, warn() {}, error() {} },
     setTimeout: run => run(),
+    clearTimeout() {},
+    AbortController,
     atob,
   });
   for (const file of ['qr-link', 'whatsapp', 'emergency-camera', 'location-sharing', 'scan']) {

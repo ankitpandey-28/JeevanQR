@@ -11,7 +11,6 @@ it with their own QR. Cloudinary signs its upload answers with the API secret,
 so a claim is accepted only with that signature.
 """
 
-import base64
 import hashlib
 import hmac
 import json
@@ -61,13 +60,17 @@ def sign_upload(public_id: str) -> dict:
     }
 
 
-def protected_url(public_id: str) -> str:
-    """The signed address of a protected photo. Never give it to a browser: it does not end."""
-    path = f"c_limit,q_auto,w_1600/{public_id}.jpg"
-    digest = hashlib.sha1((path + settings.CLOUDINARY_API_SECRET).encode()).digest()
-    signature = base64.urlsafe_b64encode(digest).decode()[:8]
-    transformation, name = path.split("/", 1)
-    return f"https://res.cloudinary.com/{settings.CLOUDINARY_CLOUD_NAME}/image/authenticated/s--{signature}--/{transformation}/v1/{name}"
+def download_url(public_id: str) -> str:
+    """An address of a protected photo that ends after a minute. Never give it to a browser.
+
+    Not the usual signed address on res.cloudinary.com: the delivery network keeps copies of that
+    for up to 30 days, and Cloudinary does not promise to remove them when the photo is deleted.
+    It says that this one is answered by Cloudinary itself each time, and never copied there.
+    """
+    now = int(time.time())
+    values = {"expires_at": now + 60, "format": "jpg", "public_id": public_id, "timestamp": now, "type": "authenticated"}
+    query = urlencode({**values, "api_key": settings.CLOUDINARY_API_KEY, "signature": _sign(values)})
+    return f"https://api.cloudinary.com/v1_1/{settings.CLOUDINARY_CLOUD_NAME}/image/download?{query}"
 
 
 def fetch_protected(public_id: str) -> bytes | None:
@@ -75,7 +78,7 @@ def fetch_protected(public_id: str) -> bytes | None:
     if not is_configured():
         return None
     try:
-        with urlopen(protected_url(public_id), timeout=8) as response:
+        with urlopen(download_url(public_id), timeout=8) as response:
             contents = response.read(MAX_DELIVERY_BYTES + 1)
     except OSError as err:  # Includes HTTP errors
         logger.error("[Cloudinary] Photo could not be read: %s", getattr(err, "code", type(err).__name__))
@@ -84,7 +87,10 @@ def fetch_protected(public_id: str) -> bytes | None:
 
 
 def delete_photo(public_id: str, *, protected: bool = False, timeout: float = 4) -> bool:
-    """Delete one photo, also from the delivery network. True only if it is gone."""
+    """Delete one photo. True only if it is gone from Cloudinary's storage.
+
+    Copies in the delivery network, of a public photo for example, go some seconds or minutes later.
+    """
     if not is_configured():
         return False
     values = {"invalidate": "true", "public_id": public_id, "timestamp": int(time.time())}

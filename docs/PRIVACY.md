@@ -10,6 +10,7 @@ The public notice is `frontend/privacy.html`. If it changes, change `NOTICE_VERS
 | Name, blood group, contacts, helplines | Shown to whoever scans the QR | The owner deletes it |
 | Version of the notice that was accepted | Proof of consent | Deleted with the profile |
 | Accident photo (Cloudinary) | Shown to the contacts | The QR is deleted. The link of a protected photo ends after 7 days, the photo stays |
+| Random name of a protected photo, after the deletion | Delete an upload that arrives late | Two hours, then the next daily clean-up. The person's details are already gone |
 | Accident location | Help find the place | The QR is deleted, or `manage.py forget-locations --days N --apply` |
 | Audit record: action and time | Trace misuse | Not limited. No personal details |
 | Database backups | Recovery | 30 days proposed, see [BACKUP_AND_RECOVERY.md](BACKUP_AND_RECOVERY.md) |

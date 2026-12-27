@@ -3,7 +3,6 @@
 import io
 import json
 import secrets
-import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -58,12 +57,8 @@ def run() -> list[tuple[str, bool]]:
         results.append(("a changed permission is refused", send(changed, picture())[0] in (400, 401)))
         results.append(("a PNG named .jpg is refused", send(cloudinary.sign_upload(other), picture("PNG"))[0] == 400))
         results.append(("deleting it is confirmed", cloudinary.delete_photo(photo, protected=True)))
-        for _ in range(10):  # Copies in the delivery network go a little later
-            gone = cloudinary.fetch_protected(photo) is None
-            if gone:
-                break
-            time.sleep(3)
-        results.append(("after that nobody can read it", gone))
+        # At once: this server does not read from the delivery network, where copies would stay longer
+        results.append(("after that this server cannot read it", cloudinary.fetch_protected(photo) is None))
         return results
     finally:
         for name in (photo, other):

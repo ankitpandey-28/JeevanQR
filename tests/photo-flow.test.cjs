@@ -34,11 +34,12 @@ async function scanPage(options = {}) {
   const events = {};
   const canvas = () => ({
     getContext: () => ({ drawImage() {}, getImageData: () => ({ data: [page.pixel, 0, 0, 255] }) }),
-    toBlob: done => done(page.badBlob ? null : { size: 5000, type: 'image/jpeg' }),
+    toBlob: done => page.hangs || done(page.badBlob ? null : { size: 5000, type: 'image/jpeg' }),
     toDataURL: () => 'data:image/jpeg;base64,AA',
   });
   const mediaDevices = {
     async getUserMedia() {
+      page.asked = (page.asked ?? 0) + 1;
       await page.permission; // an unanswered question, if a test sets one
       if (page.cameraError) throw Object.assign(new Error('browser text'), { name: page.cameraError });
       const track = {
@@ -74,13 +75,14 @@ async function scanPage(options = {}) {
     createTextNode: text => text,
   };
   const context = vm.createContext({
-    window, navigator, document, atob, URL, AbortController, clearTimeout,
+    window, navigator, document, atob, URL, AbortController,
+    clearTimeout: timer => { if (timer) timer.stopped = true; },
     FormData: class { constructor() { this.fields = {}; } append(name, value) { this.fields[name] = value; } },
     fetch: async (url, request) => {
       if (String(url).endsWith('/photos')) { page.records.push({ url, body: JSON.parse(request.body) }); throw new Error('offline'); }
       if (String(url).endsWith('/photos/sign')) { if (page.ticket instanceof Error) throw page.ticket; return { ok: true, json: async () => page.ticket ?? { protected: false } }; }
       if (request && !String(url).endsWith('/api/scan')) { page.uploads.push({ url, fields: request.body.fields }); return page.reply(page.uploads.length); }
-      if (page.details) return page.details();
+      if (page.details) return page.details(request);
       return {
         ok: true,
         json: async () => ({
@@ -91,7 +93,13 @@ async function scanPage(options = {}) {
       };
     },
     console: { log() {}, warn() {}, error() {} },
-    setTimeout: (run, ms) => { if (ms < 1000 || (ms === 3000 && page.retry) || (ms >= 12000 && ms <= 30000 && page.gps === 'waiting')) setImmediate(run); }, // never fires the upload timeout
+    // Only these run, and at once. The others, such as the limit for the upload, would end what a test waits for
+    setTimeout: (run, ms) => {
+      const timer = { stopped: false };
+      const runs = ms < 1000 || (ms === 3000 && page.retry) || ([12000, 30000].includes(ms) && page.gps === 'waiting') || page.late?.includes(ms);
+      if (runs) setImmediate(() => { if (!timer.stopped) run(); });
+      return timer;
+    },
   });
   page.prepare?.(document.getElementById);
   for (const file of ['qr-link', 'whatsapp', 'emergency-camera', 'location-sharing', 'scan']) {
@@ -479,4 +487,216 @@ test('Retry tries the protected upload again, never the public one', async () =>
   assert.ok(page.uploads.every(({ fields }) => !fields.upload_preset));
   assert.match(page.el('photoStatus').textContent, /for 7 days/);
   assert.equal(page.hidden('photoPublicBtn'), true);
+});
+
+const never = () => new Promise(() => {});
+const [SLOW, GIVE_UP, PHOTO_WORK, LOADING] = [5000, 20000, 15000, 15000]; // the limits in scan.js and emergency-camera.js
+const usable = page => {
+  assert.equal(page.el('cameraBtn').disabled, false);
+  assert.equal(page.hidden('cameraBtn'), false);
+  assert.equal(page.hidden('cameraPreview'), true);
+  assert.equal(page.live(), 0);
+};
+
+test('a camera that never answers is given up, and the phone camera app is offered', async () => {
+  const page = await scanPage({ permission: never(), late: [GIVE_UP] });
+  page.el('nativeCameraBtn').classList.add('hidden');
+  await page.open();
+  assert.match(page.status(), /did not open in time/);
+  assert.equal(page.hidden('nativeCameraBtn'), false);
+  usable(page);
+  page.permission = null;
+  await page.open(); // and the same button works again
+  assert.equal(page.live(), 1);
+  assert.match(page.status(), /Camera ready/);
+});
+
+test('a picture that never starts is given up too, and the camera is turned off', async () => {
+  const page = await scanPage({ late: [GIVE_UP] });
+  page.el('cameraVideo').play = never;
+  await page.open();
+  assert.match(page.status(), /did not open in time/);
+  assert.equal(page.streams.length, 1);
+  usable(page);
+});
+
+test('a camera allowed only after the time is over does not stay on', async () => {
+  let answer;
+  const page = await scanPage({ permission: new Promise(resolve => { answer = resolve; }), late: [GIVE_UP] });
+  await page.open();
+  answer();
+  await flush();
+  assert.equal(page.streams.length, 1);
+  usable(page);
+});
+
+test('while the camera is slow the phone camera app is offered, and waiting goes on', async () => {
+  let answer;
+  const page = await scanPage({ permission: new Promise(resolve => { answer = resolve; }), late: [SLOW] });
+  page.el('nativeCameraBtn').classList.add('hidden');
+  const opening = page.open();
+  await flush();
+  assert.match(page.status(), /still opening/);
+  assert.equal(page.hidden('nativeCameraBtn'), false);
+  assert.equal(page.el('cameraBtn').disabled, true); // one question at a time
+  answer();
+  await opening;
+  assert.match(page.status(), /Camera ready/);
+  assert.equal(page.hidden('nativeCameraBtn'), true);
+  assert.equal(page.live(), 1);
+});
+
+test('the limits do nothing to a camera that opened in time', async () => {
+  const page = await scanPage({ late: [SLOW, GIVE_UP] });
+  await page.open();
+  await flush();
+  assert.match(page.status(), /Camera ready/);
+  assert.equal(page.live(), 1);
+});
+
+test('Cancel frees the button at once, even if the browser never answers', async () => {
+  for (const leave of [page => page.el('cancelCameraBtn').click(), page => page.hide()]) {
+    const page = await scanPage({ permission: never() });
+    page.open();
+    leave(page);
+    await flush();
+    usable(page);
+    page.permission = null;
+    await page.open();
+    assert.equal(page.live(), 1);
+  }
+});
+
+test('the phone camera app can be used while the live camera hangs', async () => {
+  const page = await scanPage({ permission: never(), ticket: { protected: false }, refuse: true });
+  page.open();
+  const { EmergencyCameraService } = page.window;
+  EmergencyCameraService.prototype.pickPhoto = function pickPhoto() {
+    return this.savePhoto({}, 1600, 1200); // the file dialog itself needs a real phone
+  };
+  await page.el('nativeCameraBtn').click();
+  usable(page);
+  assert.equal(page.hidden('photoResult'), false);
+  assert.match(page.status(), /not sent/); // it reached the upload
+});
+
+test('a photo that the browser never finishes is given up, and capturing is possible again', async () => {
+  const page = await scanPage({ hangs: true, late: [PHOTO_WORK] });
+  await page.open();
+  await page.capture();
+  assert.match(page.status(), /could not be read/);
+  assert.equal(page.el('captureBtn').disabled, false);
+  assert.equal(page.uploads.length, 0);
+  page.hangs = false;
+  await page.capture();
+  assert.equal(page.uploads.length, 1);
+});
+
+test('before the details are loaded the page says so and does not ask for the camera', async () => {
+  let answer;
+  const page = await scanPage({ details: () => new Promise(resolve => { answer = resolve; }) });
+  assert.equal(page.el('cameraBtn').disabled, true);
+  assert.match(page.status(), /Loading the details/);
+  await page.open(); // a tap that gets through all the same
+  assert.match(page.status(), /Loading the details/);
+  assert.doesNotMatch(page.status(), /not available/);
+  assert.equal(page.asked, undefined);
+  answer({ ok: true, json: async () => ({ fullName: 'Ravi', bloodGroup: 'B+', governmentHelplines: [], emergencyContacts: [] }) });
+  await flush();
+  assert.equal(page.el('cameraBtn').disabled, false);
+  assert.equal(page.status(), '');
+  await page.open();
+  assert.equal(page.live(), 1);
+});
+
+test('loading never says "loading" for ever', async () => {
+  // A server that does not answer: the request is ended, and tried again
+  let tries = 0;
+  const silent = ({ signal }) => new Promise((resolve, reject) => { tries += 1; signal.addEventListener('abort', () => reject(new Error('aborted'))); });
+  const page = await scanPage({ details: silent, retry: true, late: [LOADING] });
+  for (let i = 0; i < 40; i += 1) await flush();
+  assert.equal(tries, 4);
+  assert.match(page.el('loadError').textContent, /112/);
+  assert.match(page.status(), /only after the details have loaded/);
+
+  page.details = null;
+  await page.goOnline();
+  assert.equal(page.el('cameraBtn').disabled, false);
+  assert.equal(page.status(), '');
+
+  const unknown = await scanPage({ details: () => ({ ok: false, status: 404, json: async () => ({ error: 'User not found' }) }) });
+  assert.match(unknown.status(), /only after the details have loaded/);
+});
+
+// Every request for the details waits until the test answers it
+async function loadingPage(options = {}) {
+  const requests = [];
+  const page = await scanPage({
+    ...options,
+    details: ({ signal }) => new Promise((resolve, reject) => {
+      requests.push({ fail: () => reject(new Error('offline')), answer: () => resolve({ ok: true, json: async () => ({
+        fullName: 'Ravi', bloodGroup: 'B+', governmentHelplines: [], emergencyContacts: [{ name: 'Sunita', phoneEncoded: btoa('9876543210') }],
+      }) }) });
+      signal.addEventListener('abort', () => reject(new Error('aborted')));
+    }),
+  });
+  const contacts = () => page.el('emergencyContactsList').children.length;
+  return { page, requests, contacts };
+}
+
+test('coming back online while the details load starts no second request that could remove them', async () => {
+  const { page, requests, contacts } = await loadingPage();
+  await page.goOnline();
+  await page.goOnline();
+  requests[0].answer();
+  await flush();
+  requests.slice(1).forEach(request => request.fail()); // what emptied the page before
+  await flush();
+  assert.equal(contacts(), 1);
+  assert.equal(page.el('personName').textContent, 'Ravi');
+  assert.equal(page.status(), '');
+  assert.equal(requests.length, 1);
+  await page.goOnline(); // loaded: nothing to do any more
+  assert.equal(requests.length, 1);
+});
+
+test('the next try after a failure does not overlap with the one after coming back online', async () => {
+  const { page, requests, contacts } = await loadingPage({ retry: true });
+  requests[0].fail();
+  for (let i = 0; i < 10; i += 1) await null; // the failure is noticed, the next try is only planned
+  await page.goOnline();
+  await flush();
+  assert.equal(requests.length, 2);
+  requests[1].answer();
+  await flush();
+  assert.equal(contacts(), 1);
+  assert.equal(page.status(), '');
+});
+
+test('Cancel turns the camera off, also if the connection came back while loading', async () => {
+  const { page, requests, contacts } = await loadingPage();
+  await page.goOnline();
+  requests[0].answer();
+  await flush();
+  await page.open();
+  assert.equal(page.live(), 1);
+  requests.slice(1).forEach(request => request.answer()); // what replaced the camera before
+  await page.goOnline();
+  assert.match(page.status(), /Camera ready/);
+  page.el('cancelCameraBtn').click();
+  usable(page);
+  assert.equal(contacts(), 1);
+});
+
+test('a request that got stuck before the connection came back is ended and tried again', async () => {
+  const { page, requests, contacts } = await loadingPage({ retry: true, late: [4000] });
+  await page.goOnline();
+  await flush();
+  await flush();
+  assert.equal(requests.length, 2);
+  requests[1].answer();
+  await flush();
+  assert.equal(contacts(), 1);
+  assert.equal(page.el('cameraBtn').disabled, false);
+  assert.equal(page.hidden('loadError'), true);
 });

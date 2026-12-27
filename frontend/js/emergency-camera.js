@@ -12,6 +12,8 @@ const CLOUDINARY_SETUP_ERROR = 'Photo upload is not set up on this site: the Clo
 const UPLOAD_TIMEOUT_MS = 45000;
 const LOCATION_WAIT_MS = 12000;
 const TICKET_WAIT_MS = 6000;
+const CAMERA_WAIT_MS = 20000; // Includes the time to answer the phone's question about the camera
+const PHOTO_WORK_MS = 15000;
 const MAX_PHOTO_SIDE = 1600;
 
 // Shown to the helper when the camera cannot be opened, by DOMException name
@@ -19,11 +21,21 @@ const CAMERA_ERRORS = {
   NotAllowedError: 'Camera permission was denied. Allow the camera in your browser settings and try again, or use the phone camera app below. कैमरे की अनुमति नहीं मिली। अनुमति दें या नीचे से फोन का कैमरा ऐप खोलें।',
   NotFoundError: 'No camera was found on this device. इस डिवाइस पर कैमरा नहीं मिला।',
   NotReadableError: 'The camera is being used by another app. Close it and try again. कैमरा दूसरे ऐप में चल रहा है। उसे बंद करके फिर कोशिश करें।',
+  TimeoutError: 'The camera did not open in time. Tap to try again, and allow the camera if the phone asks. Or use the phone camera app below. कैमरा समय पर नहीं खुला। फिर कोशिश करें और पूछने पर अनुमति दें, या नीचे से फोन का कैमरा ऐप खोलें।',
   AbortError: 'The camera could not start. Please try again. कैमरा शुरू नहीं हुआ। कृपया फिर कोशिश करें।'
 };
 const CAMERA_STOPPED = 'The camera stopped. Please try again. कैमरा बंद हो गया। कृपया फिर कोशिश करें।';
 const PHOTO_BLACK = 'The photo is completely black. Uncover the camera or move to some light, then try again. फोटो पूरी काली है। कैमरे से हाथ हटाएं या रोशनी में जाकर फिर कोशिश करें।';
 const PHOTO_INVALID = 'The photo could not be read. Please take it again. फोटो सही नहीं है। कृपया फिर से लें।';
+
+/**
+ * The result of some work, or an error if it takes too long
+ */
+function within(ms, work, message) {
+  let timer;
+  const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
 
 class EmergencyCameraService {
   constructor() {
@@ -45,16 +57,20 @@ class EmergencyCameraService {
   }
 
   /**
-   * Open the back camera and show it in a video element
+   * Open the back camera and show it in a video element. Some browsers never
+   * answer, so this ends after a while, and at once when it is cancelled.
    * @param {HTMLVideoElement} video
    * @param {Function} [onStopped] - Called if the phone takes the camera away
    */
   async openCamera(video, onStopped) {
     this.closeCamera(video);
     const opening = {};
+    const ended = new Promise((resolve, reject) => { opening.end = reject; });
+    ended.catch(() => {}); // Also ended after the camera was open, when nobody waits for it
     this.opening = opening;
+    const timer = setTimeout(() => opening.end(Object.assign(new Error('Too slow'), { name: 'TimeoutError' })), CAMERA_WAIT_MS);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const asked = navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
           facingMode: 'environment', // Prefer the back camera
@@ -62,11 +78,12 @@ class EmergencyCameraService {
           height: { ideal: 720 }
         }
       });
-      if (this.opening !== opening) {
-        // Closed again while the browser was still asking for permission
-        stream.getTracks().forEach(track => track.stop());
-        throw Object.assign(new Error('Cancelled'), { cancelled: true });
-      }
+      // Allowed only after it was closed or given up: the camera must not stay on
+      asked.then(late => {
+        if (this.opening !== opening) late.getTracks().forEach(track => track.stop());
+      }, () => {});
+      const stream = await Promise.race([asked, ended]);
+      if (this.opening !== opening) throw new Error('Cancelled');
       this.stream = stream;
       stream.getVideoTracks().forEach(track => {
         // Not fired by our own stop(): only when the camera is really lost
@@ -77,13 +94,15 @@ class EmergencyCameraService {
       video.muted = true;
       video.playsInline = true; // iPhones otherwise open it full screen
       video.srcObject = stream;
-      await video.play();
+      await Promise.race([video.play(), ended]);
     } catch (error) {
-      if (error.cancelled || this.opening !== opening) {
+      if (this.opening !== opening) {
         throw Object.assign(new Error('Cancelled'), { cancelled: true });
       }
       this.closeCamera(video);
       throw new Error(CAMERA_ERRORS[error.name] || `Camera error: ${error.message}`);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -91,9 +110,10 @@ class EmergencyCameraService {
    * Turn the camera off
    */
   closeCamera(video) {
-    const stream = this.stream;
+    const { stream, opening } = this;
     this.stream = null;
     this.opening = null;
+    if (opening) opening.end(new Error('Cancelled'));
     if (stream) stream.getTracks().forEach(track => track.stop());
     if (video) video.srcObject = null;
   }
@@ -172,11 +192,11 @@ class EmergencyCameraService {
     const url = URL.createObjectURL(file);
     try {
       const image = new Image();
-      await new Promise((resolve, reject) => {
+      await within(PHOTO_WORK_MS, new Promise((resolve, reject) => {
         image.onload = resolve;
         image.onerror = () => reject(new Error(PHOTO_INVALID));
         image.src = url;
-      });
+      }), PHOTO_INVALID);
       return await this.savePhoto(image, image.naturalWidth, image.naturalHeight);
     } finally {
       URL.revokeObjectURL(url);
@@ -196,7 +216,7 @@ class EmergencyCameraService {
     canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
     if (this.isBlack(canvas)) throw new Error(PHOTO_BLACK);
 
-    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    const blob = await within(PHOTO_WORK_MS, new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85)), PHOTO_INVALID);
     if (!blob || !blob.size || blob.type !== 'image/jpeg') throw new Error(PHOTO_INVALID);
 
     this.photoData = blob;

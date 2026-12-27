@@ -50,7 +50,8 @@ One query, by unique index. If the database does not answer in 6 seconds:
 1. In one transaction: lock the QR row, check the delete code, switch the QR off, mark its photos, delete the profile
    with contacts, helplines and locations, write the audit row.
 2. Then delete the photos. Each record goes only when Cloudinary confirms. The rest stay marked and are tried again by
-   the owner's next request or `python manage.py delete-photos`.
+   the owner's next request or `python manage.py delete-photos`. The record of a protected photo stays for two hours after its
+   upload was allowed, also when it was deleted or not found: the upload may still arrive. See [CLOUDINARY_SECURITY.md](CLOUDINARY_SECURITY.md#daily-clean-up).
 
 The answer contains `photosPending`, and the page does not call it finished until that is 0. Repeated and
 simultaneous requests are safe.

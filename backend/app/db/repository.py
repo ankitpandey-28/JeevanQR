@@ -15,11 +15,13 @@ from app.db.models import (
     Profile,
     QRCode,
 )
-from sqlalchemy import Connection, Row, delete, func, insert, select, text, update
+from sqlalchemy import Connection, Row, delete, func, insert, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 MAX_PHOTOS_PER_QR = 100
 PHOTO_LINK_DAYS = 7
+# Permission for a protected upload lasts one hour. The second hour is for a slow upload and clocks that differ
+UPLOAD_OVER_HOURS = 2
 
 _LOOKUP = text("""
     SELECT q.status, p.full_name, p.blood_group, p.created_at,
@@ -199,8 +201,14 @@ def open_photo(view_token_hash: str) -> dict | None:
         return info
 
 
-def photos_to_delete(qr_id: uuid.UUID | None = None, limit: int = 50) -> list[Row]:
-    query = select(EmergencyPhoto.id, EmergencyPhoto.qr_code_id, EmergencyPhoto.storage, EmergencyPhoto.reference).where(
+def photos_to_delete(qr_id: uuid.UUID | None = None, limit: int | None = 50) -> list[Row]:
+    """Photos whose owner asked for it. `final` is False while a protected one can still be uploaded.
+
+    The database's clock decides, before Cloudinary is asked: an answer counts only if the time was over by then.
+    """
+    final = or_(EmergencyPhoto.storage != "protected",
+                EmergencyPhoto.created_at < func.now() - text(f"interval '{UPLOAD_OVER_HOURS} hours'"))
+    query = select(EmergencyPhoto.id, EmergencyPhoto.qr_code_id, EmergencyPhoto.storage, EmergencyPhoto.reference, final.label("final")).where(
         EmergencyPhoto.delete_requested_at.is_not(None)).order_by(EmergencyPhoto.delete_requested_at).limit(limit)
     if qr_id:
         query = query.where(EmergencyPhoto.qr_code_id == qr_id)
@@ -213,8 +221,10 @@ def forget_photos(photos: list[Row]) -> None:
     if not photos:
         return
     with writing() as connection:
-        connection.execute(delete(EmergencyPhoto).where(EmergencyPhoto.id.in_([photo.id for photo in photos])))
-        for qr_id in {photo.qr_code_id for photo in photos}:
+        # Only what this run removed: another one may have been faster
+        removed = connection.scalars(delete(EmergencyPhoto).where(
+            EmergencyPhoto.id.in_([photo.id for photo in photos])).returning(EmergencyPhoto.qr_code_id))
+        for qr_id in set(removed):
             _audit(connection, qr_id, "photos_deleted")
 
 

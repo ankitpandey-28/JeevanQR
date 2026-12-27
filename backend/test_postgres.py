@@ -8,6 +8,7 @@ deleted, so its name has to end in _test.
 
 import base64
 import hashlib
+import io
 import json
 import logging
 import os
@@ -17,7 +18,11 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
+from urllib.error import URLError
+from urllib.parse import parse_qsl
 
+import anyio
 import manage
 import pytest
 from alembic import command
@@ -70,6 +75,7 @@ def tables():
         alembic("downgrade", "base")
         alembic("upgrade", "head")
         yield
+        sql(f"TRUNCATE {TABLES}")  # The next run starts with the first tables, which cannot hold protected photos
     finally:  # Also if the database is not there: other tests must not use it
         db_engine.get_engine().dispose()
         db_engine.get_engine.cache_clear()
@@ -636,6 +642,33 @@ class TestProtectedPhotos:
         assert set(cloudinary.asked) == {ticket["fields"]["public_id"]} and all(cloudinary.protected)
         assert client.post(f"/api/users/{user['token']}/photos/sign").status_code == 404
 
+    def test_after_the_deletion_nothing_leads_to_the_photo(self, cloudinary, monkeypatch):
+        asked = []
+        monkeypatch.setattr(cloudinary_service, "fetch_protected", lambda name: asked.append(name) or self.JPEG)  # as if a copy were left
+        user, other = register(), register()
+        code, kept = (self.sign(u["token"])["viewPath"].rsplit("/", 1)[1] for u in (user, other))
+        assert client.get(f"/api/photos/{code}/image").content == self.JPEG
+        assert remove(user, key="wrong").status_code == 403
+        assert client.get(f"/api/photos/{code}/image").status_code == 200  # a wrong code deletes nothing
+        assert remove(user).json()["photosPending"] == 0
+        assert sql("SELECT count(*) FROM emergency_photos WHERE delete_requested_at IS NULL")[0][0] == 1  # the other person's
+        asked.clear()
+        assert client.get(f"/api/photos/{code}/image").status_code == 404
+        assert client.post(f"/api/photos/{code}/view").status_code == 404
+        assert client.get(f"/photo/{code}").status_code == 404
+        assert asked == []  # Cloudinary is not even asked
+        assert client.get(f"/api/photos/{kept}/image").status_code == 200
+
+    def test_a_photo_deleted_while_it_is_fetched_is_not_shown(self, cloudinary, monkeypatch):
+        user = register()
+        code = self.sign(user["token"])["viewPath"].rsplit("/", 1)[1]
+
+        def slow(_):
+            assert repository.delete_by_owner(storage.lookup_hash(user["token"]), storage.sha256(user["manageKey"]))
+            return self.JPEG
+        monkeypatch.setattr(cloudinary_service, "fetch_protected", slow)
+        assert client.get(f"/api/photos/{code}/image").status_code == 404
+
     def test_not_offered_without_the_secret_or_for_unknown_qrs(self, cloudinary, monkeypatch):
         assert client.post("/api/users/v2." + "A" * 22 + "/photos/sign").status_code == 404
         user = register()
@@ -654,8 +687,144 @@ class TestProtectedPhotos:
             monkeypatch.setattr(settings, f"CLOUDINARY_{name}", value)
         monkeypatch.setattr(cloudinary_service.time, "time", lambda: 1800000000)
         assert cloudinary_service.sign_upload("jeevanqr/abc")["fields"]["signature"] == "6f4309942f4f1a149097cb1dd9195d2fe6801cbf"
-        assert cloudinary_service.protected_url("jeevanqr/abc") == (
-            "https://res.cloudinary.com/demo/image/authenticated/s--vY1HJjHU--/c_limit,q_auto,w_1600/v1/jeevanqr/abc.jpg")
+
+
+class TestLateUploads:
+    """An upload allowed before the deletion can finish after it. Cloudinary's rules are followed by a stand-in."""
+
+    @pytest.fixture
+    def account(self, monkeypatch):
+        for name in ("CLOUD_NAME", "API_KEY", "API_SECRET"):
+            monkeypatch.setattr(settings, f"CLOUDINARY_{name}", f"test-{name}")
+        state = type("State", (), {"stored": set(), "asked": [], "down": False})()
+        state.meanwhile = lambda: None
+
+        def urlopen(request, timeout):
+            assert request.full_url == "https://api.cloudinary.com/v1_1/test-CLOUD_NAME/image/destroy"
+            values = dict(parse_qsl(request.data.decode()))
+            assert values.pop("api_key") and values.pop("signature") == cloudinary_service._sign(values)
+            assert set(values) <= {"public_id", "type", "timestamp", "invalidate"}  # one exact name, no folder or prefix
+            asset = (values.get("type", "upload"), values["public_id"])
+            state.asked.append(asset)
+            state.meanwhile()
+            if state.down:
+                raise URLError("down")
+            found = asset in state.stored
+            state.stored.discard(asset)
+            return io.BytesIO(json.dumps({"result": "ok" if found else "not found"}).encode())
+        monkeypatch.setattr(cloudinary_service, "urlopen", urlopen)
+        return state
+
+    def allow(self, user):
+        """Permission for an upload. Returns the asset it would make."""
+        return "authenticated", client.post("/api/scan/photos/sign", json={"token": user["token"]}).json()["fields"]["public_id"]
+
+    def age(self, asset, minutes):
+        sql(f"UPDATE emergency_photos SET created_at = now() - interval '{minutes} minutes' WHERE reference = :name", name=asset[1])
+
+    def clean_up(self, monkeypatch, capsys):
+        monkeypatch.setattr(sys, "argv", ["manage.py", "delete-photos"])
+        return manage.main(), capsys.readouterr().out
+
+    def test_an_upload_that_finishes_after_the_deletion_is_deleted(self, account, monkeypatch, capsys):
+        user = register()
+        asset = self.allow(user)
+        assert remove(user).json() == {"deleted": True, "photos": 1, "locations": 0, "photosPending": 0}
+        account.stored.add(asset)  # the slow upload arrives
+        self.age(asset, 121)
+        code, shown = self.clean_up(monkeypatch, capsys)
+        assert code == 0 and account.stored == set() and count("emergency_photos") == 0
+        assert asset[1] not in shown and "Ravi" not in shown
+
+    @pytest.mark.parametrize(("minutes", "left"), [(0, 1), (61, 1), (119, 1), (121, 0)])
+    def test_not_found_counts_only_after_two_hours(self, account, monkeypatch, capsys, minutes, left):
+        user = register()
+        asset = self.allow(user)
+        remove(user)
+        self.age(asset, minutes)
+        code, shown = self.clean_up(monkeypatch, capsys)
+        assert code == 0 and count("emergency_photos") == left  # not found, both times
+        assert ("checked once more" in shown) == bool(left)
+        account.stored.add(asset)
+        self.clean_up(monkeypatch, capsys)
+        assert (account.stored == set()) == bool(left)
+
+    def test_a_photo_found_before_two_hours_is_deleted_at_once_and_the_name_is_kept(self, account, monkeypatch, capsys):
+        user = register()
+        asset = self.allow(user)
+        account.stored.add(asset)
+        remove(user)
+        assert account.stored == set() and count("emergency_photos") == 1
+
+    def test_the_time_is_taken_before_cloudinary_is_asked(self, account, monkeypatch, capsys):
+        user = register()
+        asset = self.allow(user)
+        remove(user)
+        self.age(asset, 119)
+        account.meanwhile = lambda: self.age(asset, 121)  # the two hours end while the answer is on its way
+        self.clean_up(monkeypatch, capsys)
+        assert count("emergency_photos") == 1
+
+    def test_a_failure_after_two_hours_keeps_the_name(self, account, monkeypatch, capsys):
+        user = register()
+        asset = self.allow(user)
+        remove(user)
+        account.stored.add(asset)
+        self.age(asset, 60 * 24 * 30)
+        account.down = True
+        for _ in range(2):
+            code, shown = self.clean_up(monkeypatch, capsys)
+            assert code == 1 and "waiting to be deleted: 1" in shown and count("emergency_photos") == 1
+        account.down = False
+        assert self.clean_up(monkeypatch, capsys)[0] == 0
+        assert account.stored == set() and count("emergency_photos") == 0
+
+    def test_permission_given_while_the_owner_deletes(self, account, monkeypatch, capsys):
+        user = register()
+        remove(user)
+        _, form = anyio.run(storage.start_protected_photo, user["token"])  # it was still active a moment ago
+        asset = ("authenticated", form["fields"]["public_id"])
+        account.stored.add(asset)
+        self.clean_up(monkeypatch, capsys)
+        assert account.stored == set() and count("emergency_photos") == 1
+
+    def test_nothing_of_anybody_else_is_deleted(self, account, monkeypatch, capsys):
+        user, other = register(), register()
+        mine, theirs = self.allow(user), self.allow(other)
+        others = {theirs, ("upload", mine[1]), ("authenticated", mine[1] + "0"), ("authenticated", mine[1][:-1]),
+                  ("upload", "jeevanqr/not-in-this-database"), ("authenticated", "jeevanqr/of-another-database")}
+        account.stored |= others | {mine}
+        self.age(theirs, 60 * 24)  # old, but nobody asked to delete it
+        remove(user)
+        account.stored.add(mine)
+        for minutes in (0, 121, 121):
+            self.age(mine, minutes)
+            self.clean_up(monkeypatch, capsys)
+        assert set(account.asked) == {mine} and account.stored == others
+        assert sql("SELECT reference, delete_requested_at FROM emergency_photos") == [(theirs[1], None)]
+        assert scan(other["token"]).status_code == 200
+
+    def test_running_it_again_or_twice_at_once_changes_nothing(self, account, monkeypatch, capsys):
+        users = [register() for _ in range(3)]
+        for user in users:
+            asset = self.allow(user)
+            remove(user)
+            self.age(asset, 121)
+        account.meanwhile = Barrier(4, timeout=20).wait  # all four hold the same list before the first one is done
+        with ThreadPoolExecutor(4) as pool:
+            assert {tuple(left) for left in pool.map(lambda _: storage.delete_waiting_photos(), range(4))} == {(0, 0)}
+        assert sql("SELECT count(*) FROM audit_logs WHERE action = 'photos_deleted'")[0][0] == 3
+        account.asked.clear()
+        assert self.clean_up(monkeypatch, capsys) == (0, "Photos still waiting to be deleted: 0\n") and account.asked == []
+
+    def test_the_daily_run_takes_all_of_them(self, account, monkeypatch, capsys):
+        user = register()
+        first = self.allow(user)
+        remove(user)
+        sql("INSERT INTO emergency_photos (id, qr_code_id, storage, reference, delete_requested_at, created_at) SELECT gen_random_uuid(),"
+            " qr_code_id, storage, 'jeevanqr/' || n, now(), now() - interval '1 day' FROM emergency_photos, generate_series(1, 150) n")
+        assert self.clean_up(monkeypatch, capsys)[0] == 0
+        assert sql("SELECT reference FROM emergency_photos") == [(first[1],)]
 
 
 def test_health_check(monkeypatch):

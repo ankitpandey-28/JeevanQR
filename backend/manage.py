@@ -5,7 +5,7 @@
   python manage.py import-json --apply   Back up the JSON files, then import them
   python manage.py revoke LINK           Switch off a QR without its delete code
   python manage.py keep LINK [--apply]   Put an older QR on the list of known ones, after checking its owner
-  python manage.py delete-photos         Try again to delete photos that are still waiting
+  python manage.py delete-photos         Delete photos of deleted QR codes that failed or arrived late. Run it daily
   python manage.py check-cloudinary      Upload, protect and delete one test picture for real
   python manage.py forget-locations --days 90 [--apply]   Delete old accident locations
   python manage.py backup-key FILE       Make the key that encrypts backups. Keep a second copy of it elsewhere
@@ -108,8 +108,10 @@ def delete_photos() -> int:
     from app import storage
 
     left = storage.delete_waiting_photos()
-    print(f"Photos still waiting to be deleted: {left}")
-    return 1 if left else 0
+    print(f"Photos still waiting to be deleted: {left.failed}")
+    if left.kept:
+        print(f"Deleted, and to be checked once more after {repository.UPLOAD_OVER_HOURS} hours, in case an upload was still running: {left.kept}")
+    return 1 if left.failed else 0
 
 
 def check_cloudinary() -> int:

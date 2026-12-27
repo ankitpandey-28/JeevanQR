@@ -25,6 +25,9 @@ Automated tests use a stand-in camera and network. They do not show that a real 
 | **Camera** | | | | |
 | 4 | Tap Take Accident Photo | The browser asks for the camera | | |
 | 5 | Tap Cancel while it is still asking | The camera stays off, the button comes back | | |
+| 5a | Tap Take Accident Photo and do not answer the question | After 5 seconds Use Phone Camera App appears, after 20 the button comes back with an explanation | | |
+| 5b | Open the page on a slow connection and tap the camera button at once | "Loading the details", no error. The button works once the name is shown | | |
+| 5c | Turn on airplane mode, open the link, turn it off again after a few seconds, then open the camera and tap Cancel | The contacts appear and stay, the camera light goes off | | |
 | 6 | Allow it | Live picture from the back camera, inside the page | | |
 | 7 | Tap Capture | Your photo is shown and the camera light goes off | | |
 | 8 | Block the camera and tap again | Clear message, and Use Phone Camera App works | | |

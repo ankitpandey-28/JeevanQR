@@ -2,8 +2,9 @@
 
 27 December 2026. Status words: PASS, FIXED, FAIL, BLOCKED, NOT VERIFIED.
 
-**Result: the preview works with the Neon test database. Photos on the preview are BLOCKED: the Cloudinary variables are not set in Vercel.**
-**Protected photos passed with the real Cloudinary account, but only on one computer.**
+**Result: the preview works with the Neon test database, and protected photos passed there (`f7eaeea`), except that a deleted photo stayed in
+Cloudinary's delivery network for a short time. The change for that and for the camera is tested on one computer only, not on a preview.**
+**Photos from the camera of a real phone: NOT VERIFIED.**
 **JeevanQR is not ready for production.**
 
 ## 1. Git
@@ -45,7 +46,7 @@ Tested on 27 December 2026 with invented people only. Anyone with the address ca
 | Deletion with a wrong, a missing or another person's code | PASS, refused |
 | Deleted QR: no profile, no QR picture, no new location; details and location gone from the database | PASS |
 | Errors in Vercel's logs during the test | PASS, none |
-| Photos | BLOCKED: the Cloudinary variables are not set in Vercel |
+| Photos | Set up since `f7eaeea`, see section 6 |
 
 The first preview (`451fc15`) had no database. **The registration on it at about 12:55 was made by the project owner as a test.** It was not an
 unknown visitor and not a security incident. As nothing was stored there, that QR cannot be switched off.
@@ -78,7 +79,10 @@ all 20 checks passed.
 | Signed upload with a changed permission | PASS, refused: 401 Invalid Signature |
 | `python manage.py check-cloudinary`, run afterwards | PASS, 8 of 8. Its test assets are gone, the 63 existing ones and the preset are unchanged |
 | Public preset can be used by anyone who knows its name | **OPEN**, see section 16 |
-| Photos on the Vercel preview | **BLOCKED**: the Cloudinary variables are not set there |
+| Protected photos on the Vercel preview, `f7eaeea` | PASS: upload, link of this site, access refused without a signature, deletion |
+| Signed address at Cloudinary after the deletion, same preview | **FAIL**: it still worked after 27 seconds, not after about two minutes. No browser ever gets that address |
+| Upload that finishes after the deletion | PASS with a stand-in: deleted by `manage.py delete-photos`. The daily run is **NOT SET UP** |
+| The changed way of reading photos, which should leave no such copy | PASS with a stand-in. NOT VERIFIED on the real account |
 | Camera of a real phone | NOT VERIFIED |
 
 Retry, double tap, ended link and failure: PASS with stand-ins. A photo that cannot be protected is never sent without the helper's consent: PASS.
@@ -109,11 +113,11 @@ Run again on 27 December 2026 with the changes made after `713ec53`, on one comp
 
 | Suite | Passed | Failed | Skipped |
 |---|---|---|---|
-| Python without a database | 231 | 0 | 0 |
-| The same with signing on and unsigned codes allowed | 231 | 0 | 0 |
-| Database, PostgreSQL 17 on this computer | 100 | 0 | 0 |
+| Python without a database | 236 | 0 | 0 |
+| The same with signing on and unsigned codes allowed | 236 | 0 | 0 |
+| Database, PostgreSQL 17 on this computer | 114 | 0 | 0 |
 | Database, Neon Singapore, pooled address. **Older: `713ec53`, not repeated** | 93 | 0 | 3 |
-| JavaScript | 69 | 0 | 0 |
+| JavaScript | 83 | 0 | 0 |
 | Chrome with a local server: new and older links, camera, deletion, no code in addresses or the log | 26 | 0 | 0 |
 | 8 pages at 6 widths, 320 to 1280 px | 48 | 0 | 0 |
 | `scripts/set-preview-variables.py` with a fake Vercel | 142 | 0 | 0 |
@@ -169,7 +173,7 @@ Checked on 27 December 2026 in the preview's logs, with an invented code. Logs o
 |---|---|
 | Older QR code (`eyJ...`) | **Sensitive.** The complete link is shown. Name, blood group, and names and numbers of the contacts can be read from it without any key, even after deletion |
 | New QR code (`v2....`) | Holds no details, but opens the profile until the QR is deleted |
-| Link of a protected photo | It is also in the address, so expect it in the logs. It opens the photo for up to 7 days. NOT VERIFIED, photos are not set up on the preview |
+| Link of a protected photo | It is also in the address, so expect it in the logs. It opens the photo for up to 7 days. |
 | Accident coordinates, delete code | PASS: not in any address. They are sent in the body and in a header, which the log details did not show |
 | The app's own messages | PASS: 9 kinds of broken codes with invented details, none of them repeated in the log |
 
@@ -186,7 +190,7 @@ Proposed:
 ## Before production
 
 1. Preview check with Cloudinary, without a failure or anything blocked
-2. Cloudinary variables set in Vercel, after a separate approval. The preset is restricted and `check-cloudinary` passed on one computer
+2. `check-cloudinary` with the changed way of reading photos, and the photo test on a new preview
 3. Decision on the older QR codes; the new `#` links checked on a preview, also in its logs
 4. Phone and sticker checklist
 5. Operator name and e-mail; answers from a lawyer

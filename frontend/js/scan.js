@@ -97,21 +97,32 @@
   let currentLocationData = null;
   let rememberedPhoto = null;
   let loadRetries = 3;
+  let loading = null; // Ends the request that is running, if any
+  const LOAD_WAIT_MS = 15000;
+  const RECONNECTED_WAIT_MS = 4000;
+  const CAMERA_SLOW_MS = 5000;
+  const PLEASE_WAIT = 'Loading the details. The camera will be ready in a moment. जानकारी लोड हो रही है। कैमरा थोड़ी देर में तैयार होगा।';
 
   // ============================================
   // API FUNCTIONS
   // ============================================
 
   /**
-   * Load public user data from API
+   * Load public user data from API. Only one at a time: a second one that fails
+   * would remove the contacts, and one that works would replace the camera.
    */
   async function loadPublicData() {
-    if (patientData) return; // An earlier try has worked in the meantime
+    if (patientData || loading) return;
+    cameraBtn.disabled = true; // A photo can only be sent to the contacts in the details
+    cameraStatus.textContent = PLEASE_WAIT;
+    const controller = new AbortController();
+    loading = controller;
+    const timer = setTimeout(() => controller.abort(), LOAD_WAIT_MS);
     try {
       if (!token) {
         throw Object.assign(new Error('This link has no QR code in it. Scan the printed QR again. इस लिंक में QR कोड नहीं है। छपा हुआ QR फिर स्कैन करें।'), { invalid: true });
       }
-      const res = await window.QRLink.post('/api/scan', token);
+      const res = await window.QRLink.post('/api/scan', token, {}, { signal: controller.signal });
 
       if (!res.ok) {
         const { error } = await res.json().catch(() => ({}));
@@ -158,6 +169,8 @@
       
       // Initialize camera service
       cameraService = new EmergencyCameraService();
+      cameraBtn.disabled = false;
+      cameraStatus.textContent = '';
       updateConnectivityStatus();
 
     } catch (err) {
@@ -175,8 +188,27 @@
       loadErrorEl.classList.remove('hidden');
       locationBtn.disabled = true;
       // The database may only be waking up, so try again without being asked
-      if (!err.invalid && loadRetries-- > 0) setTimeout(loadPublicData, 3000);
+      const again = !err.invalid && loadRetries-- > 0;
+      if (again) setTimeout(loadPublicData, 3000);
+      cameraStatus.textContent = again
+        ? 'The details are not loaded yet. Trying again... जानकारी अभी लोड नहीं हुई। फिर कोशिश हो रही है...'
+        : 'The camera works here only after the details have loaded. कैमरा यहां जानकारी लोड होने के बाद ही चलेगा।';
+    } finally {
+      clearTimeout(timer);
+      loading = null;
     }
+  }
+
+  /**
+   * Back online. A request from before may never be answered, so it gets only a
+   * few more seconds, and then the next try follows.
+   */
+  function loadAfterReconnect() {
+    if (patientData) return;
+    loadRetries = 3;
+    const running = loading;
+    if (running) setTimeout(() => running.abort(), RECONNECTED_WAIT_MS);
+    else loadPublicData();
   }
 
   /**
@@ -316,7 +348,7 @@
    */
   async function handleCameraClick() {
     if (!cameraService) {
-      cameraStatus.textContent = 'Camera service not available. कैमरा सेवा उपलब्ध नहीं है।';
+      cameraStatus.textContent = PLEASE_WAIT;
       return;
     }
 
@@ -331,6 +363,11 @@
     cameraStatus.textContent = 'Opening camera... Allow it if asked. कैमरा खुल रहा है... पूछने पर अनुमति दें।';
     // Shown before opening: some browsers do not play a hidden video
     cameraPreview.classList.remove('hidden');
+    const slow = setTimeout(() => {
+      nativeCameraBtn.classList.remove('hidden');
+      cameraStatus.textContent = 'The camera is still opening. Allow it if the phone asks, or use the phone camera app. '
+        + 'कैमरा अभी खुल रहा है। पूछने पर अनुमति दें, या फोन का कैमरा ऐप खोलें।';
+    }, CAMERA_SLOW_MS);
     try {
       await cameraService.openCamera(cameraVideo, (error) => {
         closeCameraPreview();
@@ -346,6 +383,7 @@
       cameraStatus.textContent = `❌ ${error.message}`;
       nativeCameraBtn.classList.remove('hidden');
     } finally {
+      clearTimeout(slow);
       cameraBtn.disabled = false;
     }
   }
@@ -388,6 +426,8 @@
       cameraStatus.textContent = 'Service not ready. कृपया प्रतीक्षा करें।';
       return;
     }
+    closeCameraPreview(); // It may still be opening, and only one app can use the camera
+    cameraStatus.textContent = '';
     try {
       showNewPhoto(await cameraService.pickPhoto());
     } catch (error) {
@@ -731,7 +771,7 @@
   // Listen for connectivity changes
   window.addEventListener('online', () => {
     updateConnectivityStatus();
-    if (!patientData) loadPublicData();
+    loadAfterReconnect();
   });
   window.addEventListener('offline', updateConnectivityStatus);
 

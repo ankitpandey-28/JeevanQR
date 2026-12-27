@@ -1,6 +1,6 @@
 # Change log
 
-## Not committed: branch `neon-setup`, 27 December 2026
+## Branch `neon-setup`, 27 December 2026
 
 - **New QR codes link to `/scan#CODE`.** The code no longer reaches access logs. Printed links `/scan/CODE` keep working.
 - The pages send the code in the body of `/api/scan…`; the older addresses with the code in them stay.
@@ -9,6 +9,11 @@
 - Neon project in Singapore linked (`neon.ts`, two npm development tools), with `production` and `test` branches.
 - Faster first scan: fewer messages when a connection opens, and the server connects when it starts.
 - **Photos: if a photo cannot be protected it is no longer sent by itself.** The helper can agree to a public link.
+- **Camera: it can no longer hang.** It is given up after 20 seconds, Cancel frees the button at once, and the phone's camera app is offered after 5.
+  Until the details are loaded the page says so, instead of "Camera service not available". Loading is ended after 15 seconds and tried again.
+- Protected photos are read with an address that Cloudinary does not copy into its delivery network. A photo deleted while it is fetched is not shown.
+- The details are loaded once at a time. Coming back online during loading could remove the contacts, or leave the camera on after Cancel.
+- A protected upload that finishes after the QR was deleted is now deleted too: its name is kept for two hours. `manage.py delete-photos` has to run daily, not set up.
 - `manage.py backup` and `manage.py restore`; `python-dotenv` is now listed in the requirements.
 - Vercel's own two-year HTTPS rule is no longer replaced by a shorter one.
 - Older QR codes that nobody can confirm show a warning. `manage.py keep LINK` puts one on the list of known ones.

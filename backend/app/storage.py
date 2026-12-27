@@ -27,7 +27,13 @@ Result = TypeVar("Result")
 
 _READ_SECONDS = 6
 _PHOTO_DELETE_SECONDS = 8
+_CLEAN_UP_SECONDS = 600
 _OPAQUE_TOKEN = re.compile(r"v2\.[A-Za-z0-9_-]{22}")
+
+
+class PhotosLeft(NamedTuple):
+    failed: int  # Not confirmed as deleted
+    kept: int  # Not there now, but an upload may still arrive: to be deleted once more later
 
 
 class Found(NamedTuple):
@@ -102,19 +108,25 @@ async def delete(token: str, manage_key: str) -> dict | None:
     qr_id, counts = deleted
     # The QR is off and the details are gone, whatever happens to the photos
     try:
-        pending = await _write(delete_waiting_photos, qr_id)
+        pending = (await _write(delete_waiting_photos, qr_id)).failed
     except StorageUnavailable:
         pending = max(counts["photos"], 1)
     return {**counts, "photosPending": pending}
 
 
-def delete_waiting_photos(qr_id=None) -> int:
-    """Delete photos whose owner asked for it. Returns how many are still left."""
-    end = time.monotonic() + _PHOTO_DELETE_SECONDS
-    waiting = repository.photos_to_delete(qr_id, limit=repository.MAX_PHOTOS_PER_QR)
+def delete_waiting_photos(qr_id=None) -> PhotosLeft:
+    """Delete photos whose owner asked for it, each by its exact name. Safe to repeat.
+
+    With a QR somebody is waiting for the answer. Without one it is the daily clean-up of all of them.
+    A protected upload allowed before the deletion can finish after it. So its name is kept, and deleted
+    again, until no upload can arrive any more: before that, "not found" proves nothing.
+    """
+    end = time.monotonic() + (_PHOTO_DELETE_SECONDS if qr_id else _CLEAN_UP_SECONDS)
+    waiting = repository.photos_to_delete(qr_id, limit=repository.MAX_PHOTOS_PER_QR if qr_id else None)
     gone = [photo for photo in waiting if time.monotonic() < end and _delete_photo_file(photo.storage, photo.reference)]
-    repository.forget_photos(gone)
-    return len(waiting) - len(gone)
+    final = [photo for photo in gone if photo.final]
+    repository.forget_photos(final)
+    return PhotosLeft(failed=len(waiting) - len(gone), kept=len(gone) - len(final))
 
 
 def _delete_photo_file(storage: str, reference: str) -> bool:
@@ -135,7 +147,8 @@ async def add_cloudinary_photo(token: str, public_id: str) -> bool:
 async def start_protected_photo(token: str) -> tuple[str, dict] | None:
     """Allow one protected upload. Returns the link's code and the signed form.
 
-    The photo is recorded before it is uploaded, so none can exist unnoticed.
+    The photo is recorded before it is uploaded, so none can exist unnoticed. If the QR was
+    deleted a moment ago, it is recorded as one to delete.
     """
     public_id, view_token = f"jeevanqr/{secrets.token_hex(16)}", secrets.token_urlsafe(16)
     if not await _write(repository.add_photo, lookup_hash(token), "protected", public_id, sha256(view_token)):
@@ -149,7 +162,9 @@ async def read_protected_photo(view_token: str) -> bytes | None:
     info = await _read(repository.get_photo, sha256(view_token))
     if not info or info["storage"] != "protected":
         return None
-    return await to_thread.run_sync(cloudinary_service.fetch_protected, info["filename"])
+    contents = await to_thread.run_sync(cloudinary_service.fetch_protected, info["filename"])
+    # Fetching takes a moment. If the owner deleted it in the meantime, it is not shown any more
+    return contents if contents and await _read(repository.get_photo, sha256(view_token)) else None
 
 
 async def add_server_photo(token: str, info: dict) -> bool:
