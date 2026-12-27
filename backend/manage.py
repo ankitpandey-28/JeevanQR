@@ -19,6 +19,7 @@ import argparse
 import contextlib
 import logging
 import os
+import re
 import secrets
 import sys
 from datetime import datetime
@@ -63,7 +64,10 @@ def import_json(folder: Path, backups: Path, apply: bool) -> int:
 
 
 def _token(link: str) -> str:
-    return link.strip().split("/scan/")[-1].split("token=")[-1].split("?")[0].split("#")[0]
+    """The code in a link: /scan#CODE, or an older /scan/CODE or ?token=CODE. Or only the code."""
+    link = link.strip()
+    found = re.search(r"/scan/([^/?#]+)|[?&]token=([^&#]+)|#([^?&#/]+)", link)
+    return next(part for part in found.groups() if part) if found else link
 
 
 def revoke(link: str) -> int:

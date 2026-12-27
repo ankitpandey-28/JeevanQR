@@ -9,7 +9,7 @@ from app import storage
 from app.config import settings
 from app.database import delete_all_data, get_user
 from app.db.repository import PHOTO_LINK_DAYS
-from app.schemas.users import LocationRequest, PhotoRecord
+from app.schemas.users import LocationRequest, PhotoRecord, QRCodeRequest, ScanLocationRequest, ScanPhotoRecord
 from app.services import cloudinary_service
 from app.utils.helpers import encode_base64
 
@@ -95,3 +95,31 @@ async def delete_user_data(token: str, x_manage_key: str = Header(default='')):
     if deleted is None:
         return JSONResponse(content={'error': 'The data could not be deleted completely. Please try again. डेटा पूरी तरह नहीं हट सका। कृपया फिर कोशिश करें।'}, status_code=500)
     return {'deleted': True, **deleted}
+
+
+# The same with the code in the body: an address, and with it the code, ends up in access logs.
+# The site's own pages use only these. The ones above stay for pages that are still open or cached.
+
+@router.post('/api/scan', summary="Get public user info", description="Like GET /api/users/{token}/public, with the code of the QR in the body.")
+async def scan(body: QRCodeRequest):
+    return await get_public_user(body.token)
+
+
+@router.post('/api/scan/location', summary="Log accident location", description="Like POST /api/users/{token}/location, with the code of the QR in the body.")
+async def scan_location(body: ScanLocationRequest):
+    return await post_location(body.token, body)
+
+
+@router.post('/api/scan/photos/sign', summary="Allow a protected photo upload", description="Like POST /api/users/{token}/photos/sign, with the code of the QR in the body.")
+async def scan_sign_photo(body: QRCodeRequest):
+    return await sign_photo(body.token)
+
+
+@router.post('/api/scan/photos', summary="Remember an uploaded photo", description="Like POST /api/users/{token}/photos, with the code of the QR in the body.")
+async def scan_remember_photo(body: ScanPhotoRecord):
+    return await remember_photo(body.token, body)
+
+
+@router.post('/api/scan/delete', summary="Delete all data", description="Like DELETE /api/users/{token}, with the code of the QR in the body. Needs the delete code.")
+async def scan_delete(body: QRCodeRequest, x_manage_key: str = Header(default='')):
+    return await delete_user_data(body.token, x_manage_key)

@@ -11,7 +11,6 @@
   const messageEl = document.getElementById('message');
   const successEl = document.getElementById('success');
   const deleteBtn = document.getElementById('deleteDataBtn');
-  const API_BASE = window.API_BASE || '';
 
   // State
   let privacySettings = {
@@ -118,8 +117,8 @@
     if (!link || !manageKey) {
       throw new Error('Enter both the QR link and the delete code. QR लिंक और डिलीट कोड दोनों दें।');
     }
-    // Accept a scan link, a QR page link or only the token
-    const token = link.replace(/^.*(?:\/scan\/|[?&]token=)/, '').replace(/[?#&].*$/, '');
+    const token = window.QRLink.parse(link);
+    if (!token) throw new Error('This is not a QR link. यह QR लिंक नहीं है।');
     return { token, manageKey };
   }
 
@@ -129,10 +128,7 @@
   async function deleteOnServer({ token, manageKey }) {
     let response;
     try {
-      response = await fetch(API_BASE + '/api/users/' + encodeURIComponent(token), {
-        method: 'DELETE',
-        headers: { 'X-Manage-Key': manageKey }
-      });
+      response = await window.QRLink.post('/api/scan/delete', token, {}, { headers: { 'X-Manage-Key': manageKey } });
     } catch (e) {
       throw new Error('Could not reach the server. Check the internet and try again. सर्वर से संपर्क नहीं हुआ।');
     }

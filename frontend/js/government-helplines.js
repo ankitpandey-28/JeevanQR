@@ -262,7 +262,7 @@
       sessionStorage.removeItem('governmentHelplines');
       sessionStorage.removeItem('userData');
 
-      window.location.href = '/qr.html?token=' + encodeURIComponent(token);
+      window.location.href = '/qr.html#' + encodeURIComponent(token);
 
     } catch (err) {
       console.error('Registration error:', err);

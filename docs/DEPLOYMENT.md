@@ -29,21 +29,25 @@ Make a secret with `python -c "import secrets; print(secrets.token_hex(32))"`. N
 
 Only in the project `jeevan-qr-5tb1`. **First the variables, then the deployment.**
 
-```bash
-vercel login
-vercel link --project jeevan-qr-5tb1
-vercel env ls                                   # names only: is anything there for Preview already?
-vercel env add DATABASE_URL preview --sensitive           # Neon branch TEST, pooled, from backend/.env
-vercel env add DATABASE_URL_UNPOOLED preview --sensitive  # Neon branch TEST, direct, from backend/.env
-vercel env add CLOUDINARY_CLOUD_NAME preview
-vercel env add CLOUDINARY_API_KEY preview
-vercel env add CLOUDINARY_API_SECRET preview --sensitive
-vercel                                          # without --prod: a preview
-```
+**Never run `vercel link`, `vercel pull` or `vercel env pull` in this folder.** They can write over `.env.local`, which holds the addresses of the
+production database and is read by the daily backup.
 
-- Shorter, for the branch `neon-setup`: `vercel login`, then `python scripts/set-preview-variables.py`. It copies the values of the test branch
-  from `backend/.env`, only for Preview, and shows none of them. Then deploy the branch again.
-- Choose only **Preview** for these. The addresses in `.env.local` are **production**: never use them here.
+1. In Neon, give the branch `test` its own password, different from `production`: a new branch starts with a copy of the old one.
+   Put the new addresses in `backend/.env`.
+2. Optional: put the three `CLOUDINARY_` values in `backend/.env` too.
+3. In a normal terminal window, because the script asks you a question:
+
+   ```bash
+   vercel login
+   python scripts/set-preview-variables.py
+   ```
+
+   It makes sure that the addresses are those of the test database and that team, project and GitHub repository are right, shows a summary without
+   values, and sends only after you type `yes`: to Preview, for the branch `neon-setup`. It stops if one of the variables already exists,
+   in any environment. To change one, delete it in Vercel first.
+4. Deploy the branch: in the project, Deployments, the menu with three dots, Create Deployment, `neon-setup`. It must say **Preview**.
+
+- The addresses in `.env.local` are **production**: never use them for a preview.
 - `SITE_URL` is not needed on a preview: it uses its own address, so its QR codes open the preview. They stop working with it,
   so never print them for real people.
 - **Do not add `TOKEN_SECRET`** before the plan in [LEGACY_QR_MIGRATION.md](LEGACY_QR_MIGRATION.md) is approved: alone, it stops every older sticker.
@@ -63,7 +67,7 @@ Production needs its own variables: the addresses of the Neon branch `production
 Create the tables **before** deploying: `python -m alembic upgrade head`. Automatic deployment of `main` is off in `vercel.json`;
 removing `"main": false` turns it on again.
 
-Without `DATABASE_URL` nothing is stored on Vercel: no location reports and no deletion.
+Without `DATABASE_URL` nothing is stored on Vercel: no location reports, no deletion, and registration is refused with error 503.
 
 ## Monitoring
 

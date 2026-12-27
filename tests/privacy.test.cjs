@@ -20,11 +20,14 @@ function privacyPage({ saved = [], settings, reply = () => ({ ok: true, json: as
     value: '', textContent: '', listeners: {}, classList: { add() {}, remove() {} },
     addEventListener(type, run) { this.listeners[type] = run; },
   });
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../frontend/js/privacy-settings.js'), 'utf8'), {
+  const context = vm.createContext({
     window: {}, document: { getElementById: page.el }, confirm: () => true,
     localStorage: page.localStorage, sessionStorage: storage(),
     fetch: async (url, options) => { page.requests.push({ url, ...options }); return reply(url); },
   });
+  for (const file of ['qr-link', 'privacy-settings']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend/js', `${file}.js`), 'utf8'), context);
+  }
   page.remove = () => page.el('deleteDataBtn').listeners.click();
   return page;
 }
@@ -33,8 +36,8 @@ const MINE = { token: 'abc.def', manageKey: 'key1' };
 test('deletion is reported only after the server confirms it', async () => {
   const page = privacyPage({ saved: [MINE] });
   await page.remove();
-  assert.equal(page.requests[0].method, 'DELETE');
-  assert.equal(page.requests[0].url, '/api/users/abc.def');
+  assert.equal(page.requests[0].url, '/api/scan/delete');
+  assert.deepEqual(JSON.parse(page.requests[0].body), { token: 'abc.def' });
   assert.equal(page.requests[0].headers['X-Manage-Key'], 'key1');
   assert.match(page.el('success').textContent, /Deleted from the server: 1/);
   assert.deepEqual(page.localStorage.values, {});
@@ -63,12 +66,13 @@ test('clearing only the browser is not called a deletion', async () => {
 });
 
 test('a QR from another browser can be deleted with its link and code', async () => {
-  for (const link of ['https://site.example/scan/abc.def', 'https://site.example/qr.html?token=abc.def', 'abc.def']) {
+  for (const link of ['https://site.example/scan#abc.def', 'https://site.example/qr.html#abc.def', 'https://site.example/scan/abc.def', 'https://site.example/qr.html?token=abc.def', 'abc.def']) {
     const page = privacyPage();
     page.el('deleteLink').value = link;
     page.el('deleteCode').value = 'key2';
     await page.remove();
-    assert.equal(page.requests[0].url, '/api/users/abc.def', link);
+    assert.equal(page.requests[0].url, '/api/scan/delete');
+    assert.equal(JSON.parse(page.requests[0].body).token, 'abc.def', link);
   }
   const page = privacyPage();
   page.el('deleteLink').value = 'abc.def';

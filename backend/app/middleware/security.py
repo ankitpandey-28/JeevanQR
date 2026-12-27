@@ -31,6 +31,8 @@ _API_DOCS = ("/docs", "/redoc")  # These load their scripts from another site
 _MAX_BODY = 64 * 1024
 _MAX_UPLOAD_BODY = 6 * 1024 * 1024
 _WINDOW_SECONDS = 60
+# These only read. They are POST to keep the code of the QR out of the address
+_READS = ("/api/scan", "/api/scan/qr")
 _MAX_TRACKED = 10_000
 
 _recent: dict[tuple[str, str], list[float]] = {}
@@ -56,7 +58,8 @@ async def _is_over_limit(request: Request) -> bool:
             del _recent[key]
         if len(_recent) >= _MAX_TRACKED:
             _recent.clear()
-    action = f"{request.method} {request.url.path.split('/')[2]} {request.url.path.rsplit('/', 1)[-1] == 'location'}"
+    last = request.url.path.rsplit('/', 1)[-1]
+    action = f"{request.method} {request.url.path.split('/')[2]} {last if last in ('location', 'delete') else ''}"
     key = (_client_address(request), action)
     times = [moment for moment in _recent.get(key, []) if now - moment < _WINDOW_SECONDS]
     if len(times) >= limit:
@@ -82,7 +85,7 @@ async def _refuse(request: Request) -> JSONResponse | None:
     allowed = _MAX_UPLOAD_BODY if path == "/api/upload-photo" else _MAX_BODY
     if not length.isdecimal() or int(length) > allowed:
         return JSONResponse({"error": "Too much data was sent"}, status_code=413)
-    if await _is_over_limit(request):
+    if path not in _READS and await _is_over_limit(request):
         return JSONResponse(
             {"error": "Too many requests. Please wait a minute. बहुत सारे अनुरोध। कृपया एक मिनट रुकें।"},
             status_code=429,
@@ -104,6 +107,6 @@ def add_security(app: FastAPI) -> None:
             if name == "Strict-Transport-Security" and settings.VERCEL is not None:
                 continue  # Vercel sends its own, which also covers subdomains
             response.headers.setdefault(name, value)
-        if path.startswith(("/api/", "/scan/", "/photo/", "/uploads/")):
+        if path.startswith(("/api/", "/scan", "/photo/", "/uploads/")):
             response.headers.setdefault("Cache-Control", "no-store")
         return response

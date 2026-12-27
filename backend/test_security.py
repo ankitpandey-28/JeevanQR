@@ -98,6 +98,7 @@ class TestDeletion:
 
     def test_server_without_storage_says_so(self, monkeypatch):
         monkeypatch.setattr(settings, "VERCEL", "1")
+        monkeypatch.setattr(settings, "VERCEL_ENV", "development")
         mine = register()
         assert mine["manageKey"] is None
         assert client.delete(f"/api/users/{mine['token']}", headers={"X-Manage-Key": "x"}).status_code == 501

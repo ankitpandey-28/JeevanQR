@@ -56,6 +56,20 @@ class PhotoRecord(BaseModel):
     signature: str = Field(min_length=40, max_length=64)
 
 
+class QRCodeRequest(BaseModel):
+    """The code of a QR in the body, so that it is in no address and no access log."""
+
+    token: str = Field(max_length=4096)
+
+
+class ScanLocationRequest(LocationRequest, QRCodeRequest):
+    """Request body for POST /api/scan/location."""
+
+
+class ScanPhotoRecord(PhotoRecord, QRCodeRequest):
+    """Request body for POST /api/scan/photos."""
+
+
 class LocationResponse(BaseModel):
     """Response body for POST /api/users/{token}/location."""
     ok: bool

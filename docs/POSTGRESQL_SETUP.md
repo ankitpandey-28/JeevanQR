@@ -19,10 +19,10 @@ sleep before real use. In Vercel, choose the function region nearest to the data
 
 ### This project's Neon setup
 
-`neon.ts` declares the services (only PostgreSQL). Project `wild-brook-56465571`, AWS Singapore (`ap-southeast-1`), the same
+`neon.ts` declares the services (only PostgreSQL). The project is in AWS Singapore (`ap-southeast-1`), the same
 place as the app on Vercel (`sin1`). Branches: `production` (the default) and `test`.
 
-An older project in Ohio, `fragrant-king-55062901`, is kept until its owner decides otherwise. The app does not use it.
+An older project in Ohio is kept until its owner decides otherwise. The app does not use it.
 
 | File, ignored by git | Branch | Written by |
 |---|---|---|

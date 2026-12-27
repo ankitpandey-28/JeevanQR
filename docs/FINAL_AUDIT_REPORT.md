@@ -48,7 +48,7 @@ Listed in [CHANGELOG.md](../CHANGELOG.md).
 
 ## 7 and 8. Neon Singapore and migrations
 
-Project `wild-brook-56465571`. Both branches are at migration `0002`. `production` is **empty** (0 rows in all 8 data tables), `test` is
+The Singapore project. Both branches are at migration `0002`. `production` is **empty** (0 rows in all 8 data tables), `test` is
 used by `backend/.env`. The Ohio project and its two branches were not touched. PASS.
 
 ## 9. Backup and recovery

@@ -38,6 +38,10 @@
       "dest": "/backend/index.py"
     },
     {
+      "src": "^/scan/?$",
+      "dest": "/frontend/scan.html"
+    },
+    {
       "src": "/scan/(.*)",
       "dest": "/backend/index.py"
     },

@@ -71,6 +71,11 @@ def get_site_url(request_url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
+def scan_path(token: str) -> str:
+    """The code stands behind #: browsers do not send that part, so no access log shows it."""
+    return f"/scan#{token}"
+
+
 def build_scan_url(token: str, request_url: str) -> str:
     """Return the address to put in a QR code."""
-    return f"{get_site_url(request_url)}/scan/{token}"
+    return get_site_url(request_url) + scan_path(token)

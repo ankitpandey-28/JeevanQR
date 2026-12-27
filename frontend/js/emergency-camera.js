@@ -305,7 +305,7 @@ class EmergencyCameraService {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TICKET_WAIT_MS);
     try {
-      const response = await fetch(`${window.API_BASE || ''}/api/users/${encodeURIComponent(token)}/photos/sign`, { method: 'POST', signal: controller.signal });
+      const response = await window.QRLink.post('/api/scan/photos/sign', token, {}, { signal: controller.signal });
       const ticket = await response.json();
       return response.ok && ticket.protected === true ? ticket : null;
     } catch (error) {

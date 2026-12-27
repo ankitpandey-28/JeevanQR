@@ -4,6 +4,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
 from app import storage
+from app.schemas.users import QRCodeRequest
 from app.services.qr_service import generate_qr_png
 from app.services.site_url import SiteUrlError, build_scan_url
 
@@ -33,3 +34,8 @@ async def get_qr(token: str, request: Request):
         # Not cached: the address inside changes if SITE_URL does
         headers={'Cache-Control': 'no-store'}
     )
+
+
+@router.post('/api/scan/qr', summary="Generate QR code", description="Like GET /api/qr/{token}, with the code of the QR in the body.")
+async def scan_qr(body: QRCodeRequest, request: Request):
+    return await get_qr(body.token, request)

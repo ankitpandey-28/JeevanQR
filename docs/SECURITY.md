@@ -52,7 +52,8 @@ The only remedy is to destroy the printed QR and make a new one.
 10. **Unsigned Cloudinary uploads are open to anyone** who reads `config.js`. Limit the preset to images and one folder.
 11. **Location reports are kept** until the owner deletes the QR, or you run `python manage.py forget-locations`.
 12. The Content Security Policy still allows inline scripts, because the pages use them.
-13. Web server access logs contain page addresses, and a scan address contains the QR's code.
+13. Web server access logs contain page addresses. New links keep the QR's code out of them, see [QR_SECURITY.md](QR_SECURITY.md).
+    **Links printed before that, `/scan/CODE`, and links of protected photos still appear in the logs.**
 
 ## Privacy law
 

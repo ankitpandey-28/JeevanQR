@@ -36,8 +36,8 @@ class TestRegistrationRoute:
         assert "token" in data
         assert "publicUrl" in data
         assert "qrImageUrl" in data
-        assert data["publicUrl"].startswith("/scan/")
-        assert data["qrImageUrl"].startswith("/api/qr/")
+        assert data["publicUrl"].startswith("/scan#")
+        assert data["qrImageUrl"].startswith("data:image/png;base64,")
 
         # Verify user saved in database
         token = data["token"]

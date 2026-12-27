@@ -38,5 +38,5 @@ class RegisterResponse(BaseModel):
     """Response body for POST /api/register."""
     token: str
     publicUrl: str
-    qrImageUrl: str
+    qrImageUrl: str | None = None  # The picture itself, as a data: URL
     manageKey: str | None = None

@@ -35,8 +35,8 @@ class TestRegistrationAPI:
         data = resp.json()
         assert set(data.keys()) == {"token", "publicUrl", "qrImageUrl", "manageKey"}
         assert isinstance(data["token"], str)
-        assert data["publicUrl"] == f"/scan/{data['token']}"
-        assert data["qrImageUrl"] == f"/api/qr/{data['token']}"
+        assert data["publicUrl"] == f"/scan#{data['token']}"
+        assert data["qrImageUrl"].startswith("data:image/png;base64,")
 
     @pytest.mark.parametrize("blank", ["fullName", "bloodGroup", "contact", "helpline"])
     def test_blank_values_rejected(self, blank):

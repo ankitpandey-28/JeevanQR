@@ -882,3 +882,47 @@ class TestLegacyMigration:
             assert {r.status_code for r in pool.map(scan, tokens * 8)} <= {200, 410}
             assert off.result() == 0
         assert [scan(t).status_code for t in tokens] == [410, 200, 200]
+
+
+class TestCodeInTheBody:
+    """The links of new QRs, /scan#CODE, and the requests of the pages, with a real database."""
+
+    @staticmethod
+    def ask(path, token, key=None, **more):
+        return client.post(path, json={"token": token, **more}, headers={"X-Manage-Key": key} if key else {})
+
+    def test_the_life_of_a_new_qr(self):
+        mine, other = register(), register()
+        token = mine["token"]
+        assert mine["publicUrl"] == f"/scan#{token}"
+        assert storage._OPAQUE_TOKEN.fullmatch(token)  # random, nothing about the person
+        assert mine["qrImageUrl"] == "data:image/png;base64," + base64.b64encode(self.ask("/api/scan/qr", token).content).decode()
+        assert self.ask("/api/scan", token).json() == scan(token).json()
+        assert self.ask("/api/scan", token).json()["fullName"] == PERSON["fullName"]
+        assert self.ask("/api/scan/location", token, latitude=28.6, longitude=77.2).json() == {"ok": True}
+        assert count("location_reports") == 1
+        for key in (None, "wrong", other["manageKey"]):
+            assert self.ask("/api/scan/delete", token, key).status_code == 403
+        assert self.ask("/api/scan/delete", token, mine["manageKey"]).json()["deleted"] is True
+        assert {self.ask("/api/scan", token).status_code, scan(token).status_code} == {410}
+        assert self.ask("/api/scan/qr", token).status_code == 404
+        assert (count("profiles"), count("location_reports")) == (1, 0)
+        assert self.ask("/api/scan", other["token"]).status_code == 200
+
+    def test_the_operator_switches_off_a_new_link(self):
+        user = register()
+        assert manage.revoke("https://x.example" + user["publicUrl"]) == 0
+        assert {self.ask("/api/scan", user["token"]).status_code, scan(user["token"]).status_code} == {410}
+
+    def test_an_older_qr_works_with_both_kinds_of_request(self):
+        token = encode_user_token({**PERSON, "createdAt": "2026-01-01T00:00:00+00:00"})
+        answer = self.ask("/api/scan", token)
+        assert answer.status_code == 200 and answer.json() == scan(token).json()
+        assert answer.json()["verified"] is False
+
+    def test_scanning_does_not_count_as_writing(self, monkeypatch):
+        token = register()["token"]
+        sql("TRUNCATE rate_limits")
+        monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 2)
+        assert {self.ask("/api/scan", token).status_code for _ in range(8)} == {200}
+        assert count("rate_limits") == 0

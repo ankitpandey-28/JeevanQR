@@ -48,7 +48,7 @@ async function scanPage({ gps = 'ok', online = true, windows = Infinity, contact
       createTextNode: text => text,
     },
     fetch: async (url, options) => {
-      if (options) { page.logged++; throw new Error('offline'); }
+      if (!url.endsWith('/api/scan')) { page.logged++; throw new Error('offline'); }
       return {
         ok: true,
         json: async () => ({
@@ -61,7 +61,7 @@ async function scanPage({ gps = 'ok', online = true, windows = Infinity, contact
     setTimeout: run => run(),
     atob,
   });
-  for (const file of ['whatsapp', 'emergency-camera', 'location-sharing', 'scan']) {
+  for (const file of ['qr-link', 'whatsapp', 'emergency-camera', 'location-sharing', 'scan']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend/js', `${file}.js`), 'utf8'), context);
   }
   await new Promise(resolve => setImmediate(resolve));

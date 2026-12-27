@@ -8,7 +8,7 @@ known stickers, and tests for every step.
 | | Older QR | New QR |
 |---|---|---|
 | Inside the code | Name, blood group, contacts and numbers, readable by anyone | A random code |
-| Address | `/scan/eyJ...`, sometimes with `.signature` | `/scan/v2.` and 22 characters |
+| Address | `/scan/eyJ...`, sometimes with `.signature` | `/scan#v2.` and 22 characters; a few test codes have `/scan/v2.` |
 | Can be forged | **Yes, today** | No: an unknown code is refused |
 | Can be switched off | Only on this site; the sticker stays readable | Yes, completely |
 

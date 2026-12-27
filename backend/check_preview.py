@@ -90,26 +90,28 @@ def main(site: str) -> int:
         return 1
     token, code = user["token"], {"X_Manage_Key": user["manageKey"]}
     show("the QR holds no personal data", len(token) == 25)
-    status, _, headers, _, contents = call("GET", user["qrImageUrl"])
+    show("the QR link keeps its code behind #", user["publicUrl"] == f"/scan#{token}" and str(user["qrImageUrl"]).startswith("data:image/png;base64,"))
+    status, _, headers, _, contents = call("POST", "/api/scan/qr", {"token": token})
     show("QR picture", status == 200 and contents.startswith(b"\x89PNG"), "" if status == 200 else status)
 
     times = []
     for _ in range(15):
-        status, data, _, took, _ = call("GET", f"/api/users/{token}/public")
+        status, data, _, took, _ = call("POST", "/api/scan", {"token": token})
         times.append(took)
     show("scan shows the details", status == 200 and data["fullName"] == PERSON["fullName"] and data["verified"] is True)
-    show("scan page", call("GET", f"/scan/{token}")[0] == 200)
+    show("scan page", call("GET", "/scan")[0] == 200)
+    show("a printed QR with the older kind of link", call("GET", f"/scan/{token}")[0] == 200 and call("GET", f"/api/users/{token}/public")[0] == 200)
     with ThreadPoolExecutor(20) as pool:
-        many = list(pool.map(lambda _: call("GET", f"/api/users/{token}/public")[0::3], range(60)))
+        many = list(pool.map(lambda _: call("POST", "/api/scan", {"token": token})[0::3], range(60)))
     show("60 scans, 20 at once", {s for s, _ in many} == {200})
-    show("location", call("POST", f"/api/users/{token}/location", {"latitude": 28.6, "longitude": 77.2})[0] == 200)
-    show("unknown code refused", call("GET", f"/api/users/v2.{'A' * 22}/public")[0] == 404)
+    show("location", call("POST", "/api/scan/location", {"token": token, "latitude": 28.6, "longitude": 77.2})[0] == 200)
+    show("unknown code refused", call("POST", "/api/scan", {"token": f"v2.{'A' * 22}"})[0] == 404)
     old = base64.urlsafe_b64encode(json.dumps({"n": "Forged", "b": "O+", "e": [{"n": "X", "p": "9876543210"}], "g": [{"n": "P", "p": "100"}], "t": 1}).encode()).decode().rstrip("=")
-    status, data, *_ = call("GET", f"/api/users/{old}/public")
+    status, data, *_ = call("POST", "/api/scan", {"token": old})
     show("an older QR opens, marked as not confirmed", status == 200 and data["verified"] is False)
-    show("wrong delete code refused", call("DELETE", f"/api/users/{token}", X_Manage_Key="wrong")[0] == 403)
+    show("wrong delete code refused", call("POST", "/api/scan/delete", {"token": token}, X_Manage_Key="wrong")[0] == 403)
 
-    status, ticket, *_ = call("POST", f"/api/users/{token}/photos/sign")
+    status, ticket, *_ = call("POST", "/api/scan/photos/sign", {"token": token})
     photo = None
     if ticket.get("protected"):
         sent, answer = send(ticket, picture())
@@ -121,9 +123,9 @@ def main(site: str) -> int:
     else:
         show("protected photos", None, "the Cloudinary secret is not set on the preview")
 
-    status, data, *_ = call("DELETE", f"/api/users/{token}", **code)
+    status, data, *_ = call("POST", "/api/scan/delete", {"token": token}, **code)
     show("delete", status == 200 and data.get("photosPending") == 0, "" if status == 200 else status)
-    show("scan after deletion", call("GET", f"/api/users/{token}/public")[0] == 410)
+    show("scan after deletion", {call("POST", "/api/scan", {"token": token})[0], call("GET", f"/api/users/{token}/public")[0]} == {410})
     if photo:
         show("photo link after deletion", call("GET", photo)[0] == 404)
     fast = sorted(times)

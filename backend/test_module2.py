@@ -58,12 +58,12 @@ def test_registration_schemas():
     resp = RegisterResponse(
         token="abc123",
         publicUrl="/scan/abc123",
-        qrImageUrl="/api/qr/abc123",
+        qrImageUrl="data:image/png;base64,AA",
     )
     resp_dict = resp.model_dump()
     assert resp_dict["token"] == "abc123"
     assert resp_dict["publicUrl"] == "/scan/abc123"
-    assert resp_dict["qrImageUrl"] == "/api/qr/abc123"
+    assert resp_dict["qrImageUrl"] == "data:image/png;base64,AA"
     print("  RegisterResponse: PASS")
 
 

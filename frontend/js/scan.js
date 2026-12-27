@@ -11,15 +11,6 @@
   // ============================================
 
   /**
-   * Extract token from URL path
-   * @returns {string}
-   */
-  function getTokenFromPath() {
-    const parts = window.location.pathname.split('/');
-    return parts[parts.length - 1] || '';
-  }
-
-  /**
    * Decode base64 encoded contact. Numbers saved as 91XXXXXXXXXX get their +
    * back: without it an Indian phone would dial a wrong number.
    * @param {string} encoded - Base64 encoded string
@@ -94,7 +85,8 @@
   // STATE
   // ============================================
 
-  const token = getTokenFromPath();
+  const token = window.QRLink.current();
+  window.QRLink.reloadOnChange();
   let contactEncoded = null;
   let mapsUrl = null;
   let patientData = null;
@@ -110,17 +102,17 @@
   // API FUNCTIONS
   // ============================================
 
-  // API base (can be set by /js/config.js). Leave empty to use relative paths.
-  const API_BASE = window.API_BASE || '';
-
   /**
    * Load public user data from API
    */
   async function loadPublicData() {
     if (patientData) return; // An earlier try has worked in the meantime
     try {
-      const res = await fetch(API_BASE + '/api/users/' + encodeURIComponent(token) + '/public');
-      
+      if (!token) {
+        throw Object.assign(new Error('This link has no QR code in it. Scan the printed QR again. इस लिंक में QR कोड नहीं है। छपा हुआ QR फिर स्कैन करें।'), { invalid: true });
+      }
+      const res = await window.QRLink.post('/api/scan', token);
+
       if (!res.ok) {
         const { error } = await res.json().catch(() => ({}));
         throw Object.assign(new Error(error || `HTTP ${res.status}`), { invalid: res.status < 500 });
@@ -195,11 +187,7 @@
    */
   function logLocationToBackend(latitude, longitude, mapsUrl) {
     try {
-      fetch(API_BASE + '/api/users/' + encodeURIComponent(token) + '/location', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ latitude, longitude, mapsUrl })
-      }).catch(() => {}); // Offline: this is non-critical logging
+      window.QRLink.post('/api/scan/location', token, { latitude, longitude, mapsUrl }).catch(() => {}); // Offline: this is non-critical logging
     } catch (e) {
       // Ignore errors - this is non-critical logging
     }
@@ -425,11 +413,7 @@
   function rememberPhoto(record) {
     if (!record || record === rememberedPhoto) return;
     rememberedPhoto = record;
-    fetch(API_BASE + '/api/users/' + encodeURIComponent(token) + '/photos', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(record)
-    }).catch(() => {});
+    window.QRLink.post('/api/scan/photos', token, record).catch(() => {});
   }
 
   /**

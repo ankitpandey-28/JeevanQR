@@ -6,16 +6,11 @@
 (function () {
   'use strict';
 
-  function getQueryParam(name) {
-    const params = new URLSearchParams(window.location.search);
-    return params.get(name);
-  }
-
   const qrImage = document.getElementById('qrImage');
   const qrInfo = document.getElementById('qrInfo');
   const downloadLink = document.getElementById('downloadLink');
-  const token = getQueryParam('token');
-  const API_BASE = window.API_BASE || '';
+  const token = window.QRLink.current();
+  window.QRLink.reloadOnChange();
 
   function drawCenteredText(ctx, text, x, y, maxWidth, lineHeight) {
     const words = text.split(' ');
@@ -180,31 +175,38 @@
   }
   showDeleteCode();
 
+  function showFailure(reason) {
+    qrInfo.innerHTML = '<span class="error">Unable to load QR code. Please try again.</span>';
+    if (reason) qrInfo.querySelector('.error').textContent = reason;
+    qrImage.style.display = 'none';
+    downloadLink.classList.add('hidden');
+  }
+
+  // Not as the address of an image: that would put the code into access logs
+  async function loadQr() {
+    try {
+      const response = await window.QRLink.post('/api/scan/qr', token);
+      if (!response.ok) {
+        const { error } = await response.json().catch(() => ({}));
+        showFailure(error);
+        return;
+      }
+      const picture = URL.createObjectURL(await response.blob());
+      downloadLink.href = picture;
+      qrImage.src = picture;
+    } catch (e) {
+      showFailure();
+    }
+  }
+
   if (!token) {
     qrInfo.innerHTML = '<span class="error">Missing token. Please generate your QR again.</span>';
     qrImage.style.display = 'none';
     downloadLink.classList.add('hidden');
   } else {
-    // v=2 skips images that browsers cached for a year with a temporary address
-    const qrSrc = API_BASE + '/api/qr/' + encodeURIComponent(token) + '?v=2';
-    qrImage.src = qrSrc;
-    downloadLink.href = qrSrc;
     downloadLink.addEventListener('click', downloadQrImage);
-
-    qrImage.onerror = async function () {
-      qrInfo.innerHTML = '<span class="error">Unable to load QR code. Please try again.</span>';
-      qrImage.style.display = 'none';
-      downloadLink.classList.add('hidden');
-
-      // An image cannot say why it failed, so ask the server for its reason
-      try {
-        const response = await fetch(qrSrc);
-        const { error } = await response.json();
-        if (error) qrInfo.querySelector('.error').textContent = error;
-      } catch (e) {
-        // Keep the general message
-      }
-    };
+    qrImage.onerror = () => showFailure();
+    loadQr();
 
     qrImage.onload = function () {
       qrInfo.innerHTML = `

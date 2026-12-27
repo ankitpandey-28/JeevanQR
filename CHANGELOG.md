@@ -2,6 +2,10 @@
 
 ## Not committed: branch `neon-setup`, 27 December 2026
 
+- **New QR codes link to `/scan#CODE`.** The code no longer reaches access logs. Printed links `/scan/CODE` keep working.
+- The pages send the code in the body of `/api/scan…`; the older addresses with the code in them stay.
+- `/api/register` answers with the QR picture itself in `qrImageUrl`, no longer with an address that holds the code.
+- A public site without `DATABASE_URL` refuses registrations instead of putting the details into the QR.
 - Neon project in Singapore linked (`neon.ts`, two npm development tools), with `production` and `test` branches.
 - Faster first scan: fewer messages when a connection opens, and the server connects when it starts.
 - **Photos: if a photo cannot be protected it is no longer sent by itself.** The helper can agree to a public link.

@@ -79,7 +79,7 @@ async function scanPage(options = {}) {
     fetch: async (url, request) => {
       if (String(url).endsWith('/photos')) { page.records.push({ url, body: JSON.parse(request.body) }); throw new Error('offline'); }
       if (String(url).endsWith('/photos/sign')) { if (page.ticket instanceof Error) throw page.ticket; return { ok: true, json: async () => page.ticket ?? { protected: false } }; }
-      if (request) { page.uploads.push({ url, fields: request.body.fields }); return page.reply(page.uploads.length); }
+      if (request && !String(url).endsWith('/api/scan')) { page.uploads.push({ url, fields: request.body.fields }); return page.reply(page.uploads.length); }
       if (page.details) return page.details();
       return {
         ok: true,
@@ -94,7 +94,7 @@ async function scanPage(options = {}) {
     setTimeout: (run, ms) => { if (ms < 1000 || (ms === 3000 && page.retry) || (ms >= 12000 && ms <= 30000 && page.gps === 'waiting')) setImmediate(run); }, // never fires the upload timeout
   });
   page.prepare?.(document.getElementById);
-  for (const file of ['whatsapp', 'emergency-camera', 'location-sharing', 'scan']) {
+  for (const file of ['qr-link', 'whatsapp', 'emergency-camera', 'location-sharing', 'scan']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend/js', `${file}.js`), 'utf8'), context);
   }
   await flush();
@@ -393,8 +393,8 @@ test('the server is told which photo belongs to the QR, and sharing does not wai
   await page.open();
   await page.capture();
   assert.equal(page.records.length, 1);
-  assert.equal(page.records[0].url, '/api/users/token/photos');
-  assert.deepEqual(page.records[0].body, { publicId: 'jeevanqr/a', version: 5, signature: 'f'.repeat(40) });
+  assert.equal(page.records[0].url, '/api/scan/photos');
+  assert.deepEqual(page.records[0].body, { token: 'token', publicId: 'jeevanqr/a', version: 5, signature: 'f'.repeat(40) });
   assert.match(page.status(), /ready to share/); // although the record could not be sent
 });
 

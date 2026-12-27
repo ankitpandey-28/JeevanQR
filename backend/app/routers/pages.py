@@ -25,6 +25,9 @@ async def government_helplines_page():
 async def privacy_settings_page():
     return FileResponse(settings.FRONTEND_DIR / 'privacy-settings.html')
 
+# The code is behind #, where only the page can see it. With a code in the path: QRs printed before that
+@router.get('/scan', include_in_schema=False)
+@router.get('/scan/', include_in_schema=False)
 @router.get('/scan/{token}', include_in_schema=False)
-async def scan_page(token: str):
+async def scan_page(token: str = ''):
     return FileResponse(settings.FRONTEND_DIR / 'scan.html')
