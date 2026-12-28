@@ -1,0 +1,3 @@
+# Only for encrypted backups: manage.py backup, restore and backup-key
+-r requirements.txt
+cryptography==51.0.1

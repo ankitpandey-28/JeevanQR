@@ -5,6 +5,7 @@ v/
 __pycache__/
 .pytest_cache/
 *.txt
+!requirements*.txt
 *.pyc
 *.pyo
 *.log
