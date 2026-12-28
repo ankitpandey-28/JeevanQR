@@ -24,8 +24,6 @@ Anyone who scans it sees your blood group and can call your family in one tap.
 
 ## ✨ Features
 
-<img src="docs/screenshots/jeewan-qr.png" alt="JeevanQR registration page on a phone, in English and Hindi" width="210" align="right">
-
 - 🩸 **Emergency details:** name, blood group and contacts, one scan away
 - 📞 **One-tap calling:** saved contacts and government helplines
 - 📍 **Location sharing:** send the accident location over WhatsApp
@@ -33,7 +31,15 @@ Anyone who scans it sees your blood group and can call your family in one tap.
 - 🌐 **Bilingual:** pages in English and Hindi
 - 🗑️ **Delete your data:** a private delete code switches your QR off (needs a host with permanent storage)
 
-<br clear="both">
+<div align="center">
+
+<img src="docs/screenshots/jeewan-qr.png" alt="Registration page on a phone, in English and Hindi" width="30%">
+<img src="docs/screenshots/qr-page.png" alt="The finished QR code with a download button and a private delete code" width="30%">
+<img src="docs/screenshots/scan-page.png" alt="What a helper sees after a scan: blood group, a 112 button, family contact and helplines" width="30%">
+
+<sub>Register, print the QR, and what a helper sees after a scan. The person shown is invented.</sub>
+
+</div>
 
 ## 🧭 How it works
 
@@ -45,6 +51,25 @@ flowchart LR
     C --> E["📍 Share location"]
     C --> F["📸 Share a photo"]
 ```
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    P["📱 Phone browser<br/>HTML, CSS, JavaScript"] -->|"/api"| F["FastAPI"]
+    F --> S{"DATABASE_URL set?"}
+    S -->|yes| DB[("PostgreSQL")]
+    S -->|"no, local only"| J[("JSON files")]
+    P -->|"signed photo upload"| C["Cloudinary"]
+    F -->|"sign, fetch, delete"| C
+```
+
+- **New QR codes hold only a random code.** The details stay in the database, so the owner can switch a QR off.
+- **Older QR codes** hold the details themselves and still open.
+- **Protected photos** go from the phone to Cloudinary with a form the server signs, and are shown through the server.
+- On Vercel, the pages are static files and only the API runs Python.
+
+More: [database design](docs/DATABASE_ARCHITECTURE.md) · [QR codes](docs/QR_SECURITY.md) · [photos](docs/CLOUDINARY_SECURITY.md)
 
 ## 🛠 Tech stack
 

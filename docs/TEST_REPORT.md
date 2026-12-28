@@ -1,5 +1,17 @@
 # Test report
 
+## 28 December 2026
+
+Windows 11, Python 3.13. Only the automated tests were run again; the other checks below are from 27 December.
+
+| Check | Result |
+|---|---|
+| Python: `python -m pytest -q`, without the PostgreSQL file | PASS, 378 of 378 |
+| Python: `test_postgres.py` with a local PostgreSQL 19 and `requirements-backup.txt` | PASS, 114 of 114 |
+| JavaScript: `node --test tests/*.cjs` | PASS, 83 of 83 |
+
+## 27 December 2026
+
 27 December 2026, Windows 11, Python 3.13, Node 22. Automated tests ran on a copy of the project.
 
 ## Automated
